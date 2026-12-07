@@ -7,6 +7,7 @@ import (
 
 	"github.com/victorljii/vicruleforge/internal/astgrep"
 	"github.com/victorljii/vicruleforge/internal/lang"
+	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
@@ -61,13 +62,9 @@ type AstGrep interface {
 }
 
 type Deps struct {
+	LLM     llm.Client
 	AstGrep AstGrep
 	Lang    lang.Language
-}
-
-// TriageResult 是分诊阶段的结论。
-type TriageResult struct {
-	Verdict string `json:"verdict"`
 }
 
 type Session struct {

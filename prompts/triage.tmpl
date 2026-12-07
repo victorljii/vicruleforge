@@ -1,0 +1,29 @@
+Decide whether this coding convention can be enforced by a single ast-grep rule for {{.Lang}} code.
+
+ast-grep matches syntax trees. It has no type information, no cross-file analysis and no
+data-flow analysis. A convention is:
+- "expressible" when a syntax pattern can find violations with few false positives;
+- "partial" when a syntax pattern finds a useful subset of violations, but some need types,
+  data flow or project knowledge;
+- "unexpressible" when finding violations needs semantics a syntax tree cannot provide.
+
+<convention>
+{{.Spec}}
+</convention>
+{{range .Bad}}
+Violating example:
+```{{$.Lang}}
+{{.}}```
+{{end}}{{range .Good}}
+Compliant example:
+```{{$.Lang}}
+{{.}}```
+{{end}}
+Return JSON with:
+- verdict: "expressible", "partial" or "unexpressible"
+- reason: one or two sentences explaining the verdict
+- limitations: what the rule will miss or over-report; an empty list when there is nothing
+- rule_id: kebab-case id using lowercase letters, digits and hyphens, at most 40 characters
+- severity: "error", "warning", "info" or "hint"
+- message: one sentence shown to developers when the rule fires, written in the same language
+  as the convention
