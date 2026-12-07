@@ -12,9 +12,24 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: actions/setup-node@v4
+        if: runner.os != 'Windows'
         with:
           node-version: 22
-      - run: npm install -g @ast-grep/cli@0.51.3
+      - name: Install ast-grep with npm
+        if: runner.os != 'Windows'
+        run: npm install -g @ast-grep/cli@0.51.3
+      - name: Install native ast-grep
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/ast-grep/ast-grep/releases/download/0.51.3"
+          $zip = "$env:RUNNER_TEMP\ast-grep.zip"
+          $dir = "$env:RUNNER_TEMP\ast-grep"
+          Invoke-WebRequest -Uri "$base/app-x86_64-pc-windows-msvc.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir
+          $exe = Get-ChildItem -Path $dir -Filter ast-grep.exe -Recurse |
+            Select-Object -First 1
+          "VICRULEFORGE_ASTGREP=$($exe.FullName)" | Out-File $env:GITHUB_ENV -Append
       - run: go vet ./...
       - run: go test ./...
         env:

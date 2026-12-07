@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -31,13 +33,32 @@ type Runner struct {
 
 func Find() (*Runner, error) {
 	if p := os.Getenv(EnvBin); p != "" {
+		if isShim(p) {
+			return nil, fmt.Errorf(
+				"找到的 ast-grep 是 %s 包装脚本，多行参数会被破坏："+
+					"请把环境变量 VICRULEFORGE_ASTGREP 指向原生的 ast-grep.exe",
+				p,
+			)
+		}
 		return &Runner{Bin: p}, nil
 	}
 	p, err := exec.LookPath("ast-grep")
 	if err != nil {
 		return nil, fmt.Errorf("找不到 ast-grep：请安装 %s 或更高版本，或用环境变量 %s 指定路径", MinVersion, EnvBin)
 	}
+	if isShim(p) {
+		return nil, fmt.Errorf(
+			"找到的 ast-grep 是 %s 包装脚本，多行参数会被破坏："+
+				"请把环境变量 VICRULEFORGE_ASTGREP 指向原生的 ast-grep.exe",
+			p,
+		)
+	}
 	return &Runner{Bin: p}, nil
+}
+
+func isShim(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".cmd" || ext == ".bat"
 }
 
 func (r *Runner) exec(ctx context.Context, dir string, args ...string) (Exec, error) {
