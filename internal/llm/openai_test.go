@@ -1,0 +1,156 @@
+package llm_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/victorljii/vicruleforge/internal/llm"
+)
+
+type sentRequest struct {
+	Model          string        `json:"model"`
+	Messages       []llm.Message `json:"messages"`
+	ResponseFormat struct {
+		Type       string `json:"type"`
+		JSONSchema *struct {
+			Name   string `json:"name"`
+			Strict bool   `json:"strict"`
+		} `json:"json_schema"`
+	} `json:"response_format"`
+}
+
+func reply(w http.ResponseWriter, content string) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
+		"usage":   map[string]any{"prompt_tokens": 10, "completion_tokens": 5},
+	})
+}
+
+func newClient(url string) *llm.OpenAI {
+	c := llm.NewOpenAI(url, "key", "m1")
+	c.Backoff = func(int) time.Duration { return 0 }
+	return c
+}
+
+var req = llm.Request{
+	Stage: "triage", System: "sys", SchemaName: "triage",
+	Messages: []llm.Message{{Role: "user", Content: "hi"}},
+	Schema:   json.RawMessage(`{"type":"object"}`),
+}
+
+func TestCompleteSendsSchemaAndParsesContent(t *testing.T) {
+	var got sentRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer key" {
+			t.Errorf("path = %s, auth = %s", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		reply(w, "```json\n{\"ok\":true}\n```")
+	}))
+	defer srv.Close()
+
+	resp, err := newClient(srv.URL+"/").Complete(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Content != `{"ok":true}` || resp.Usage.PromptTokens != 10 {
+		t.Fatalf("resp = %+v", resp)
+	}
+	if got.Model != "m1" || got.ResponseFormat.Type != "json_schema" || !got.ResponseFormat.JSONSchema.Strict {
+		t.Fatalf("请求 = %+v", got)
+	}
+	if got.Messages[0].Role != "system" || got.Messages[1].Content != "hi" {
+		t.Fatalf("messages = %+v", got.Messages)
+	}
+}
+
+func TestCompleteRetriesOn429(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) <= 2 {
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+			return
+		}
+		reply(w, `{}`)
+	}))
+	defer srv.Close()
+	if _, err := newClient(srv.URL).Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("calls = %d", calls.Load())
+	}
+}
+
+func TestCompleteGivesUpAfterMaxRetries(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Error(w, "boom", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	_, err := newClient(srv.URL).Complete(context.Background(), req)
+	var he *llm.HTTPError
+	if !errors.As(err, &he) || he.Status != http.StatusBadGateway || calls.Load() != 4 {
+		t.Fatalf("err = %v, calls = %d", err, calls.Load())
+	}
+}
+
+func TestCompleteFallsBackToJSONObject(t *testing.T) {
+	var formats []string
+	var lastSystem string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got sentRequest
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		formats = append(formats, got.ResponseFormat.Type)
+		lastSystem = got.Messages[0].Content
+		if got.ResponseFormat.Type == "json_schema" {
+			http.Error(w, `{"error":"response_format json_schema not supported"}`, http.StatusBadRequest)
+			return
+		}
+		reply(w, `{}`)
+	}))
+	defer srv.Close()
+	if _, err := newClient(srv.URL).Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(formats, ",") != "json_schema,json_object" {
+		t.Fatalf("formats = %v", formats)
+	}
+	if !strings.Contains(lastSystem, `{"type":"object"}`) {
+		t.Fatalf("退回 json_object 时 system 里应当带上 schema：%q", lastSystem)
+	}
+}
+
+func TestCompleteDoesNotRetry401(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Error(w, "bad key", http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	if _, err := newClient(srv.URL).Complete(context.Background(), req); err == nil || calls.Load() != 1 {
+		t.Fatalf("err = %v, calls = %d", err, calls.Load())
+	}
+}
+
+func TestObserve(t *testing.T) {
+	var seen []string
+	c := llm.Observe(llm.NewScripted().Add("triage", `{}`), func(r llm.Request, resp llm.Response, err error, _ time.Duration) {
+		seen = append(seen, r.Stage+":"+resp.Content)
+	})
+	if _, err := c.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(seen, ",") != "triage:{}" {
+		t.Fatalf("seen = %v", seen)
+	}
+}
