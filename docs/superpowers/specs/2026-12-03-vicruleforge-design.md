@@ -1,7 +1,7 @@
 # VicRuleForge v0.1 设计稿
 
 - 日期：2026-12-03
-- 状态：待审阅
+- 状态：已确认；第 3.3、3.5、4.2 节已按 `ast-grep 0.51.3` 的实测行为修订（2026-12-07）
 
 ## 1. 背景与目标
 
@@ -102,6 +102,8 @@ rule-tests/<id>-test.yml
 | `internal/stages` | 每个阶段一个文件，统一签名 `func(ctx context.Context, s *Session) error` | `llm`、`astgrep`、`lang` |
 | `internal/llm` | `Client` 接口、OpenAI 兼容实现、录制/回放实现 | 无内部依赖 |
 | `internal/astgrep` | 封装 `ast-grep` CLI：导出语法树、跑测试、扫描、检查版本 | 无内部依赖 |
+| `internal/rule` | 解析和校验规则 YAML，生成 `ast-grep` 测试文件 | 无内部依赖 |
+| `internal/runlog` | 把每次运行的记录写到 `.vicruleforge/runs/` | 无内部依赖 |
 | `internal/lang` | 语言插件接口与注册表；v0.1 只有 `golang` 一个实现 | 无内部依赖 |
 | `internal/project` | 把产物写成 `ast-grep` 项目布局，合并已有 `sgconfig.yml` | 无内部依赖 |
 | `internal/report` | 终端渲染与交互输入 | 无内部依赖 |
@@ -118,6 +120,8 @@ type Language interface {
 	Extensions() []string
 	// Normalize 把代码片段补全成能被完整解析的源码。
 	Normalize(snippet string) (string, error)
+	// Check 检查补全后的源码有没有语法错误。
+	Check(src string) error
 	// ExtractCase 从源文件中取出包含 [start, end) 字节区间的最小可解析单元，用作测试用例。
 	ExtractCase(src []byte, start, end int) (string, error)
 	// PromptHints 返回注入生成阶段 prompt 的语言提示：常用节点类型、写规则的常见坑。
@@ -131,7 +135,8 @@ type Language interface {
 
 Go 插件的实现要点：
 
-- `Normalize`：没有 `package` 子句的片段，补上 `package p`；裸语句再包进 `func _() { ... }`。Go 的裸语句放在顶层会被解析成 `ERROR` 节点，不处理的话，模型会对着错误的语法树写规则。
+- `Normalize`：没有 `package` 子句的片段，补上 `package p`；裸语句再包进 `func _() { ... }`。tree-sitter 的 Go 语法允许裸语句出现在顶层，但那样的语法树里没有函数这一层，"在函数内"一类的规则会对着不真实的结构写；`go/parser` 也要求有 `package` 子句。
+- `Check`：用 `go/parser` 解析。`ast-grep` 的 `ast` 格式语法树不显示缺失节点，靠它查不出语法错误。
 - `ExtractCase`：用标准库 `go/parser` 找到包含命中区间的顶层声明（通常是一个函数），连同 `package` 子句一起返回。
 - `BacktestIgnores`：`vendor/**`、`**/testdata/**`。
 - `IsGenerated`：文件头含有 `Code generated` 且以 `DO NOT EDIT.` 结尾的注释行，遵循 Go 官方约定。
@@ -159,10 +164,12 @@ type Request struct {
 
 ### 3.5 ast-grep 封装
 
-- 导出语法树：对补全后的代码运行 `ast-grep run --lang go --pattern <code> --debug-query=cst`。
-- 跑测试：在临时项目目录里运行 `ast-grep test --skip-snapshot-tests`，解析每个用例的通过情况。
-- 扫描：`ast-grep scan --rule <临时规则文件> --json=stream <repo>`，逐行解析匹配结果。
-- 最低版本写死在 `internal/astgrep/version.go`，取开发时验证过的版本。上述参数和 JSON 输出格式都以这个版本的行为为准，由集成测试锁定。
+- 导出语法树：运行 `ast-grep run --lang go --debug-query=ast --pattern <补全后的代码> <空目录>`。树打印在 stderr 上，以 `Debug AST:` 开头的下一行起，到空行或 `Error:` 行为止。代码有多个顶层节点时，`ast-grep` 打印完树后会报"不是合法模式"并以退出码 8 结束；只要截到了树，退出码 0、1、8 都视为成功。用 `ast` 格式（只含具名节点）而不是 `cst`，更省 token。
+- 逐条判定用例：每条用例写成临时目录下的一个文件，运行 `ast-grep scan --rule <规则文件> --json=stream <目录>`，按 `file` 字段统计每个文件的命中数。`ast-grep test` 只输出给人看的文本，不用它判定。`scan` 的退出码不反映有没有命中（`warning` 级命中时仍是 0），只看 JSON。
+- 交付前的一致性检查：写入产物前，在临时项目里运行 `ast-grep test --skip-snapshot-tests`，只看退出码是否为 0，确认交付出去的测试文件本身能通过。
+- 回测扫描：`ast-grep scan --rule <规则文件> --json=stream <repo>`。
+- JSON 里的 `line`、`column` 从 0 开始，展示时加 1。
+- 最低版本为 `0.51.3`，写在 `internal/astgrep/version.go`。上述参数和输出格式都以这个版本的行为为准，由集成测试锁定。
 
 ## 4. 流水线
 
@@ -172,7 +179,7 @@ type Request struct {
 
 - 输入：规范原文、用户示例（违规 / 合规）、语言、配置。
 - 分诊结果：`verdict`、理由、局限说明、ID、级别、提示文案。
-- 语法树：每个示例补全后的源码及其 CST。
+- 语法树：每个示例补全后的源码及其语法树（`ast` 格式）。
 - 用例集：每条用例标明来源（`user`、`model`、`feedback`）和期望（`invalid` 应命中、`valid` 不应命中）。
 - 当前候选规则，以及历次尝试和失败原因。
 - 回测结果与抽样。
@@ -183,10 +190,10 @@ type Request struct {
 | # | 阶段 | 类型 | 输入 | 输出 / 行为 |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | 分诊 | LLM | 规范、示例 | `verdict`、理由、局限、ID、级别、提示文案。`unexpressible` 时结束，退出码 2 |
-| 2 | 导出语法树 | 确定性 | 示例 | 补全后的源码与 CST；用户违规示例里含 `ERROR` 节点时打印警告 |
-| 3 | 生成 | LLM | 规范、分诊结论、CST、语言提示 | 规则 YAML、模型补充的用例、写法说明 |
-| 4 | 校验 | 确定性 | 候选规则、用例集 | 结构校验 + `ast-grep test`。失败分两类：漏报（`invalid` 没命中）和误报（`valid` 被命中） |
-| 5 | 修复 | LLM | 校验失败详情、失败用例及其 CST | 新的规则 YAML。用例集冻结，只能改规则。超过 `--max-repair` 轮仍失败则结束，退出码 3 |
+| 2 | 导出语法树 | 确定性 | 示例 | 补全后的源码与语法树。用户示例未通过 `Check` 时直接报错退出（退出码 1），因为对着有语法错误的示例写不出可靠的规则 |
+| 3 | 生成 | LLM | 规范、分诊结论、语法树、语言提示 | 规则 YAML、模型补充的用例、写法说明。模型补充的用例未通过 `Check` 时丢弃并记录 |
+| 4 | 校验 | 确定性 | 候选规则、用例集 | 结构校验 + 逐条用例扫描判定。失败分两类：漏报（`invalid` 没命中）和误报（`valid` 被命中） |
+| 5 | 修复 | LLM | 校验失败详情、失败用例及其语法树 | 新的规则 YAML。用例集冻结，只能改规则。超过 `--max-repair` 轮仍失败则结束，退出码 3 |
 | 6 | 回测 | 确定性 | 通过校验的规则、`--repo` | 总命中数、文件数、抽样 |
 | 7 | 确认 | 人工 | 回测报告 | 接受 → 写入产物；反馈 → 阶段 8；放弃 → 退出码 4 |
 | 8 | 迭代 | LLM | 当前规则、带编号的抽样、反馈、新增用例 | 新的规则 YAML，回到阶段 4 |
