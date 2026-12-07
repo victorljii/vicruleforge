@@ -1,0 +1,28 @@
+The ast-grep rule below for {{.Lang}} code does not pass its tests. Fix the rule. The test cases
+are fixed and cannot be changed.
+
+<convention>
+{{.Spec}}
+</convention>
+
+{{.Hints}}
+
+Current rule body:
+```yaml
+{{.RuleBody}}
+```
+{{if .Problems}}
+The rule was rejected before any case ran:
+{{range .Problems}}- {{.}}
+{{end}}{{end}}{{range .Failing}}
+Case {{.Name}}: {{if .Invalid}}the rule MUST report this code but reported nothing.{{else}}the rule MUST NOT report this code but reported it {{.Hits}} time(s).{{end}}
+```{{$.Lang}}
+{{.Code}}```
+Syntax tree:
+```
+{{.AST}}```
+{{end}}
+Return JSON with:
+- rule_body_yaml: the corrected YAML, containing only `rule`, and optionally `constraints` and
+  `utils`.
+- rationale: what you changed and why, in two or three sentences.

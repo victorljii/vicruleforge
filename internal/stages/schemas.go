@@ -13,3 +13,35 @@ const triageSchema = `{
     "message": {"type": "string"}
   }
 }`
+
+const synthesizeSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rule_body_yaml", "rationale", "extra_cases"],
+  "properties": {
+    "rule_body_yaml": {"type": "string"},
+    "rationale": {"type": "string"},
+    "extra_cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expect", "code"],
+        "properties": {
+          "expect": {"type": "string", "enum": ["invalid", "valid"]},
+          "code": {"type": "string"}
+        }
+      }
+    }
+  }
+}`
+
+const repairSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rule_body_yaml", "rationale"],
+  "properties": {
+    "rule_body_yaml": {"type": "string"},
+    "rationale": {"type": "string"}
+  }
+}`
