@@ -29,6 +29,9 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath $dir
           $exe = Get-ChildItem -Path $dir -Filter ast-grep.exe -Recurse |
             Select-Object -First 1
+          if ($null -eq $exe -or -not (Test-Path $exe.FullName)) {
+            throw "ast-grep.exe not found"
+          }
           "VICRULEFORGE_ASTGREP=$($exe.FullName)" | Out-File $env:GITHUB_ENV -Append
       - run: go vet ./...
       - run: go test ./...
