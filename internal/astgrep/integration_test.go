@@ -72,6 +72,23 @@ func TestScanRule(t *testing.T) {
 	}
 }
 
+func TestScanRuleWithErrorSeverity(t *testing.T) {
+	r := astgreptest.Runner(t)
+	dir := t.TempDir()
+	rulePath := filepath.Join(dir, "rule.yml")
+	rule := strings.Replace(loopRule, "severity: warning", "severity: error", 1)
+	write(t, rulePath, rule)
+	write(t, filepath.Join(dir, "cases", "a.go"), deferInLoop)
+	write(t, filepath.Join(dir, "cases", "b.go"), deferInClosure)
+	ms, err := r.ScanRule(context.Background(), rulePath, filepath.Join(dir, "cases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 1 || filepath.Base(ms[0].File) != "a.go" {
+		t.Fatalf("got %+v", ms)
+	}
+}
+
 func TestScanRuleRejectsBadKind(t *testing.T) {
 	r := astgreptest.Runner(t)
 	dir := t.TempDir()

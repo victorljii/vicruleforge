@@ -70,8 +70,15 @@ func (r *Runner) ScanRule(ctx context.Context, rulePath string, paths ...string)
 	switch {
 	case e.ExitCode == 8 && strings.Contains(e.Stderr, "Cannot parse rule"):
 		return nil, &RuleError{Message: ruleErrorDetail(e.Stderr)}
-	case e.ExitCode == 0, e.ExitCode == 1 && !strings.Contains(e.Stderr, "Error:"):
-		return ParseStream(strings.NewReader(e.Stdout))
+	case e.ExitCode == 0, e.ExitCode == 1:
+		matches, err := ParseStream(strings.NewReader(e.Stdout))
+		if err != nil {
+			return nil, err
+		}
+		if e.ExitCode == 1 && len(matches) == 0 {
+			return nil, &ToolError{Op: "扫描", Exec: e}
+		}
+		return matches, nil
 	default:
 		return nil, &ToolError{Op: "扫描", Exec: e}
 	}
