@@ -29,3 +29,24 @@ func TestRenderUnknownTemplate(t *testing.T) {
 		t.Fatal("不存在的模板应当报错")
 	}
 }
+
+func TestRenderedTemplatesUseLF(t *testing.T) {
+	data := map[string]any{
+		"Lang": "go", "Spec": "x", "Bad": []string{}, "Good": []string{},
+		"Triage": map[string]any{
+			"Verdict": "expressible", "Reason": "r", "Limitations": []string{},
+		},
+		"Hints": "", "Cases": []any{}, "RuleBody": "", "Problems": []string{}, "Failing": []any{},
+	}
+	for _, name := range []string{"triage.tmpl", "synthesize.tmpl", "repair.tmpl"} {
+		t.Run(name, func(t *testing.T) {
+			out, err := prompts.Render(name, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out, "\r") {
+				t.Fatalf("%s 含有 CR 字符", name)
+			}
+		})
+	}
+}
