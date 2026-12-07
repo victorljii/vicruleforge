@@ -45,7 +45,12 @@ type Pipeline struct {
 	Progress io.Writer
 }
 
-func (p *Pipeline) Run(ctx context.Context, in Input) (*Result, error) {
+func (p *Pipeline) Run(ctx context.Context, in Input) (res *Result, err error) {
+	defer func() {
+		if err != nil {
+			p.record("error", map[string]string{"error": err.Error()})
+		}
+	}()
 	// 用例目录放在系统临时目录：放进仓库里可能被 .gitignore 规则挡住，ast-grep 会跳过。
 	work, err := os.MkdirTemp("", "vicruleforge-work-*")
 	if err != nil {
@@ -75,6 +80,7 @@ func (p *Pipeline) Run(ctx context.Context, in Input) (*Result, error) {
 	if err := stages.Synthesize(ctx, p.Deps, s); err != nil {
 		return nil, err
 	}
+	p.record("cases", s.Cases)
 	for round := 0; ; round++ {
 		a, err := stages.Verify(ctx, p.Deps, s)
 		if err != nil {
@@ -103,7 +109,7 @@ func (p *Pipeline) Run(ctx context.Context, in Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{
+	res = &Result{
 		RuleID:    s.Meta.ID,
 		RuleYAML:  s.LastAttempt().RuleYAML,
 		TestsYAML: tests,

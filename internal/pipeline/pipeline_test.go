@@ -3,14 +3,19 @@ package pipeline_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/pipeline"
+	"github.com/victorljii/vicruleforge/internal/runlog"
 	"github.com/victorljii/vicruleforge/internal/stages"
 )
 
@@ -29,6 +34,19 @@ func newPipeline(t *testing.T, sc *llm.Scripted, progress *bytes.Buffer) *pipeli
 	t.Helper()
 	d := &stages.Deps{LLM: sc, AstGrep: astgreptest.Runner(t), Lang: golang.New()}
 	return &pipeline.Pipeline{Deps: d, Progress: progress}
+}
+
+func newPipelineWithLog(
+	t *testing.T, sc *llm.Scripted, progress *bytes.Buffer,
+) (*pipeline.Pipeline, *runlog.Log) {
+	t.Helper()
+	lg, err := runlog.Create(t.TempDir(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPipeline(t, sc, progress)
+	p.Log = lg
+	return p, lg
 }
 
 func input(maxRepair int) pipeline.Input {
@@ -65,6 +83,57 @@ func TestRunStopsWhenRepairsExhausted(t *testing.T) {
 	if !errors.As(err, &re) || re.Rounds != 0 || len(re.Last.Failures) != 1 {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func TestRunLogSuccessArtifacts(t *testing.T) {
+	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", tooBroad).Add("repair", fixed)
+	var progress bytes.Buffer
+	p, lg := newPipelineWithLog(t, sc, &progress)
+	_, err := p.Run(context.Background(), input(3))
+	if err != nil {
+		t.Fatalf("%v\n进度：\n%s", err, progress.String())
+	}
+	dir := lg.Dir()
+	assertGlobCount(t, dir, "*-cases.json", 1)
+	assertGlobCount(t, dir, "*-result.json", 1)
+	assertGlobCount(t, dir, "*-error.json", 0)
+}
+
+func TestRunLogFailureOnRepairExhausted(t *testing.T) {
+	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", tooBroad)
+	p, lg := newPipelineWithLog(t, sc, &bytes.Buffer{})
+	_, err := p.Run(context.Background(), input(0))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	dir := lg.Dir()
+	assertGlobCount(t, dir, "*-result.json", 0)
+	errFiles := assertGlobCount(t, dir, "*-error.json", 1)
+	var payload struct {
+		Error string `json:"error"`
+	}
+	data, err := os.ReadFile(errFiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload.Error, "修复 0 轮") {
+		t.Fatalf("error json = %q", payload.Error)
+	}
+}
+
+func assertGlobCount(t *testing.T, dir, pattern string, want int) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(dir, pattern))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != want {
+		t.Fatalf("glob %q: got %d files %v, want %d", pattern, len(matches), matches, want)
+	}
+	return matches
 }
 
 func TestRunStopsWhenUnexpressible(t *testing.T) {
