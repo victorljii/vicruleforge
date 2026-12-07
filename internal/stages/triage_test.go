@@ -59,7 +59,7 @@ func TestTriageRetriesOnceOnBadOutput(t *testing.T) {
 	}
 	second := sc.Requests[1].Messages
 	if len(second) != 3 || second[1].Role != "assistant" ||
-		!strings.Contains(second[2].Content, "不合格") {
+		!strings.Contains(second[2].Content, "invalid") {
 		t.Fatalf("重试请求 = %+v", second)
 	}
 }

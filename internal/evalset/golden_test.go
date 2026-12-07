@@ -22,7 +22,8 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("读到 %d 个用例", len(cases))
 	}
 	for _, c := range cases {
-		if c.Spec == "" || len(c.Bad) == 0 || c.GoldenBody == "" || len(c.HoldoutInvalid) == 0 {
+		if c.Spec == "" || len(c.Bad) == 0 || len(c.Good) == 0 || c.GoldenBody == "" ||
+			len(c.HoldoutInvalid) == 0 || len(c.HoldoutValid) == 0 {
 			t.Errorf("用例 %s 不完整：%+v", c.Name, c)
 		}
 	}

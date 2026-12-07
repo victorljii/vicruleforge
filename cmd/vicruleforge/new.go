@@ -118,9 +118,11 @@ func runNew(ctx context.Context, spec string, o newOptions, stdout, stderr io.Wr
 	for _, w := range res.Warnings {
 		fmt.Fprintln(stderr, "警告：", w)
 	}
-	fmt.Fprintf(stdout, "# rules/%s.yml\n%s\n", res.RuleID, res.RuleYAML)
-	fmt.Fprintf(stdout, "# rule-tests/%s-test.yml\n%s", res.RuleID, res.TestsYAML)
-	return nil
+	if _, err := fmt.Fprintf(stdout, "# rules/%s.yml\n%s\n", res.RuleID, res.RuleYAML); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "# rule-tests/%s-test.yml\n%s", res.RuleID, res.TestsYAML)
+	return err
 }
 
 func warnRunLogWrite(stderr io.Writer, log *runlog.Log, kind string, v any) {

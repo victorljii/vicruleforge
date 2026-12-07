@@ -35,7 +35,8 @@ func callJSON(
 		if attempt == 1 {
 			return fmt.Errorf("%s 阶段模型输出不合格：%w", req.Stage, perr)
 		}
-		retry := "上面的输出不合格：" + perr.Error() + "。请重新输出一个符合 schema 的 JSON 对象，不要输出其他内容。"
+		retry := "The output above is invalid: " + perr.Error() +
+			". Reply again with one JSON object that matches the schema and nothing else."
 		req.Messages = append(req.Messages,
 			llm.Message{Role: "assistant", Content: resp.Content},
 			llm.Message{Role: "user", Content: retry},
