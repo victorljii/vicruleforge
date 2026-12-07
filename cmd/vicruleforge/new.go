@@ -73,6 +73,12 @@ func runNew(ctx context.Context, spec string, o newOptions, stdout, stderr io.Wr
 	if err != nil {
 		return err
 	}
+	log, err := runlog.Create(o.repo, time.Now())
+	if err != nil {
+		return err
+	}
+	record := func(kind string, v any) { warnRunLogWrite(stderr, log, kind, v) }
+	ag.OnExec = func(e astgrep.Exec) { record("astgrep", e) }
 	if _, err := ag.CheckVersion(ctx); err != nil {
 		return err
 	}
@@ -80,18 +86,13 @@ func runNew(ctx context.Context, spec string, o newOptions, stdout, stderr io.Wr
 	if err != nil {
 		return err
 	}
-	log, err := runlog.Create(o.repo, time.Now())
-	if err != nil {
-		return err
-	}
-	ag.OnExec = func(e astgrep.Exec) { _ = log.Record("astgrep", e) }
 	client := llm.Observe(llm.NewOpenAI(cfg.BaseURL, cfg.APIKey, cfg.Model),
 		func(req llm.Request, resp llm.Response, err error, d time.Duration) {
 			r := llmRecord{Request: req, Response: resp, DurationMS: d.Milliseconds()}
 			if err != nil {
 				r.Error = err.Error()
 			}
-			_ = log.Record("llm-"+req.Stage, r)
+			record("llm-"+req.Stage, r)
 		})
 
 	fmt.Fprintf(stderr, "运行记录：%s\n", log.Dir())
@@ -120,6 +121,12 @@ func runNew(ctx context.Context, spec string, o newOptions, stdout, stderr io.Wr
 	fmt.Fprintf(stdout, "# rules/%s.yml\n%s\n", res.RuleID, res.RuleYAML)
 	fmt.Fprintf(stdout, "# rule-tests/%s-test.yml\n%s", res.RuleID, res.TestsYAML)
 	return nil
+}
+
+func warnRunLogWrite(stderr io.Writer, log *runlog.Log, kind string, v any) {
+	if err := log.Record(kind, v); err != nil {
+		fmt.Fprintf(stderr, "警告：写运行记录失败：%s\n", err)
+	}
 }
 
 func readFiles(paths []string) ([]string, error) {

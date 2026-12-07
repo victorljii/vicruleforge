@@ -64,6 +64,9 @@ func TestCompleteSendsSchemaAndParsesContent(t *testing.T) {
 	if resp.Content != `{"ok":true}` || resp.Usage.PromptTokens != 10 {
 		t.Fatalf("resp = %+v", resp)
 	}
+	if resp.Format != "json_schema" {
+		t.Fatalf("resp.Format = %q", resp.Format)
+	}
 	if got.Model != "m1" || got.ResponseFormat.Type != "json_schema" || !got.ResponseFormat.JSONSchema.Strict {
 		t.Fatalf("请求 = %+v", got)
 	}
@@ -119,8 +122,12 @@ func TestCompleteFallsBackToJSONObject(t *testing.T) {
 		reply(w, `{}`)
 	}))
 	defer srv.Close()
-	if _, err := newClient(srv.URL).Complete(context.Background(), req); err != nil {
+	resp, err := newClient(srv.URL).Complete(context.Background(), req)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if resp.Format != "json_object" {
+		t.Fatalf("resp.Format = %q", resp.Format)
 	}
 	if strings.Join(formats, ",") != "json_schema,json_object" {
 		t.Fatalf("formats = %v", formats)

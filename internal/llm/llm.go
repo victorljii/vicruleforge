@@ -26,9 +26,11 @@ type Usage struct {
 }
 
 // Response.Content 是模型输出的 JSON 文本，由调用方解码和校验。
+// Format 是实际使用的 response_format 类型（"json_schema" 或 "json_object"）；Scripted 留空。
 type Response struct {
 	Content string `json:"content"`
 	Usage   Usage  `json:"usage"`
+	Format  string `json:"format"`
 }
 
 type Client interface {

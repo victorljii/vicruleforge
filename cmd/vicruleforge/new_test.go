@@ -49,7 +49,8 @@ func TestNewEndToEnd(t *testing.T) {
 	srv := fakeModel(t)
 	defer srv.Close()
 	t.Setenv(astgrep.EnvBin, ag.Bin)
-	t.Setenv("OPENAI_API_KEY", "k")
+	const apiKey = "sk-test-secret-123"
+	t.Setenv("OPENAI_API_KEY", apiKey)
 	t.Setenv("OPENAI_BASE_URL", srv.URL)
 	t.Setenv("VICRULEFORGE_MODEL", "fake")
 
@@ -79,6 +80,31 @@ func TestNewEndToEnd(t *testing.T) {
 	runs, _ := filepath.Glob(filepath.Join(repo, ".vicruleforge", "runs", "*", "*-result.json"))
 	if len(runs) != 1 {
 		t.Fatalf("运行记录里应当有一个 result 文件，实际 %v", runs)
+	}
+	runDir := filepath.Dir(runs[0])
+	llmLogs, _ := filepath.Glob(filepath.Join(runDir, "*-llm-triage.json"))
+	if len(llmLogs) < 1 {
+		t.Fatalf("运行目录里应当有 llm-triage 记录，实际 %v", llmLogs)
+	}
+	agLogs, _ := filepath.Glob(filepath.Join(runDir, "*-astgrep.json"))
+	if len(agLogs) < 1 {
+		t.Fatalf("运行目录里应当有 astgrep 记录，实际 %v", agLogs)
+	}
+	entries, err := os.ReadDir(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(runDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), apiKey) {
+			t.Errorf("运行记录 %s 不应包含 API 密钥", e.Name())
+		}
 	}
 }
 

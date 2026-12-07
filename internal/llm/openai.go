@@ -79,6 +79,13 @@ func (c *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	var he *HTTPError
 	if errors.As(err, &he) && he.Status == http.StatusBadRequest && mentionsResponseFormat(he.Body) {
 		resp, err = c.completeWithRetry(ctx, c.body(req, false))
+		if err == nil {
+			resp.Format = "json_object"
+		}
+		return resp, err
+	}
+	if err == nil {
+		resp.Format = "json_schema"
 	}
 	return resp, err
 }
