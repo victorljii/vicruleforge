@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"go/format"
 	"go/parser"
 	"go/token"
 	"strings"
@@ -42,15 +41,8 @@ func (g Go) Normalize(snippet string) (string, error) {
 		"package p\n\nfunc _() {\n" + s + "\n}\n",
 	}
 	var err error
-	for i, c := range candidates {
+	for _, c := range candidates {
 		if err = g.Check(c); err == nil {
-			if i == 2 {
-				formatted, formatErr := format.Source([]byte(c))
-				if formatErr != nil {
-					return "", fmt.Errorf("格式化补全代码失败：%w", formatErr)
-				}
-				return string(formatted), nil
-			}
 			return c, nil
 		}
 	}

@@ -14,7 +14,7 @@ func TestNormalize(t *testing.T) {
 		{
 			"裸语句包进函数",
 			"for {\n\tdefer x()\n}",
-			"package p\n\nfunc _() {\n\tfor {\n\t\tdefer x()\n\t}\n}\n",
+			"package p\n\nfunc _() {\nfor {\n\tdefer x()\n}\n}\n",
 		},
 		{"CRLF 转成 LF", "func f() {}\r\n", "package p\n\nfunc f() {}\n"},
 	}
@@ -29,6 +29,16 @@ func TestNormalize(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeKeepsNumericLiteralSpelling(t *testing.T) {
+	got, err := golang.New().Normalize("x := 0XAB + 1E6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "0XAB + 1E6") {
+		t.Fatalf("数字字面量被改写：%q", got)
 	}
 }
 
