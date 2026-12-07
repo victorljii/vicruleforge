@@ -18,5 +18,6 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
+	root.AddCommand(newNewCmd(stdout, stderr))
 	return root
 }

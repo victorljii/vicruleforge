@@ -2,15 +2,21 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+
+	"github.com/victorljii/vicruleforge/internal/pipeline"
+	"github.com/victorljii/vicruleforge/internal/stages"
 )
 
 const (
-	exitOK    = 0
-	exitError = 1
+	exitOK              = 0
+	exitError           = 1
+	exitUnexpressible   = 2
+	exitRepairExhausted = 3
 )
 
 func main() {
@@ -30,5 +36,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func exitCode(err error) int {
-	return exitError
+	var ue *stages.UnexpressibleError
+	var re *pipeline.RepairExhaustedError
+	switch {
+	case errors.As(err, &ue):
+		return exitUnexpressible
+	case errors.As(err, &re):
+		return exitRepairExhausted
+	default:
+		return exitError
+	}
 }
