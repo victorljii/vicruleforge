@@ -21,7 +21,7 @@ type Log struct {
 // Create 在 root/.vicruleforge/runs/ 下新建以时间命名的目录；重名时追加 -2、-3。
 func Create(root string, now time.Time) (*Log, error) {
 	base := filepath.Join(root, ".vicruleforge", "runs")
-	if err := os.MkdirAll(base, 0o755); err != nil {
+	if err := os.MkdirAll(base, 0o700); err != nil {
 		return nil, fmt.Errorf("创建运行记录目录失败：%w", err)
 	}
 	name := now.Format("20060102-150405")
@@ -30,7 +30,7 @@ func Create(root string, now time.Time) (*Log, error) {
 		if i > 1 {
 			dir += fmt.Sprintf("-%d", i)
 		}
-		err := os.Mkdir(dir, 0o755)
+		err := os.Mkdir(dir, 0o700)
 		if err == nil {
 			return &Log{dir: dir}, nil
 		}
@@ -60,5 +60,5 @@ func (l *Log) Record(kind string, v any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(l.dir, fmt.Sprintf("%03d-%s.json", n, kind)), data, 0o644)
+	return os.WriteFile(filepath.Join(l.dir, fmt.Sprintf("%03d-%s.json", n, kind)), data, 0o600)
 }

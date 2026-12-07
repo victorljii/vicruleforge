@@ -149,6 +149,22 @@ func TestCompleteDoesNotRetry401(t *testing.T) {
 	}
 }
 
+func TestCompleteRedactsAPIKeyFromErrorBody(t *testing.T) {
+	const key = "secret-api-key"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, r.Header.Get("Authorization"), http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	c := llm.NewOpenAI(srv.URL, key, "m1")
+	_, err := c.Complete(context.Background(), req)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), key) {
+		t.Fatalf("错误泄漏 API key：%v", err)
+	}
+}
+
 func TestObserve(t *testing.T) {
 	var seen []string
 	c := llm.Observe(llm.NewScripted().Add("triage", `{}`), func(r llm.Request, resp llm.Response, err error, _ time.Duration) {

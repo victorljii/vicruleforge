@@ -150,7 +150,11 @@ func (c *OpenAI) post(ctx context.Context, payload []byte) (Response, error) {
 		return Response{}, fmt.Errorf("读取模型服务响应失败：%w", err)
 	}
 	if hresp.StatusCode/100 != 2 {
-		return Response{}, &HTTPError{Status: hresp.StatusCode, Body: string(data)}
+		body := string(data)
+		if c.APIKey != "" {
+			body = strings.ReplaceAll(body, c.APIKey, "[REDACTED]")
+		}
+		return Response{}, &HTTPError{Status: hresp.StatusCode, Body: body}
 	}
 	var cr chatResponse
 	if err := json.Unmarshal(data, &cr); err != nil {
