@@ -85,6 +85,22 @@ func TestRunStopsWhenRepairsExhausted(t *testing.T) {
 	}
 }
 
+func TestRunRequiresViolatingCase(t *testing.T) {
+	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", tooBroad)
+	in := pipeline.Input{
+		Spec: "for 循环体里禁止直接 defer", Good: []string{goodExample}, MaxRepair: 3,
+	}
+	_, err := newPipeline(t, sc, &bytes.Buffer{}).Run(context.Background(), in)
+	if err == nil || !strings.Contains(err.Error(), "没有可用的违规用例") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, req := range sc.Requests {
+		if req.Stage == "repair" {
+			t.Fatal("不应请求 repair")
+		}
+	}
+}
+
 func TestRunLogSuccessArtifacts(t *testing.T) {
 	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", tooBroad).Add("repair", fixed)
 	var progress bytes.Buffer

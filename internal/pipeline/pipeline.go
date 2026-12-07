@@ -3,6 +3,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -81,6 +82,9 @@ func (p *Pipeline) Run(ctx context.Context, in Input) (res *Result, err error) {
 		return nil, err
 	}
 	p.record("cases", s.Cases)
+	if len(s.Codes(stages.ExpectInvalid)) == 0 {
+		return nil, errors.New("没有可用的违规用例：请用 --bad 提供至少一个违规示例")
+	}
 	for round := 0; ; round++ {
 		a, err := stages.Verify(ctx, p.Deps, s)
 		if err != nil {
