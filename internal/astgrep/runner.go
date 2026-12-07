@@ -33,14 +33,18 @@ type Runner struct {
 
 func Find() (*Runner, error) {
 	if p := os.Getenv(EnvBin); p != "" {
-		if isShim(p) {
+		resolved, err := exec.LookPath(p)
+		if err != nil {
+			return nil, fmt.Errorf("无法解析环境变量 %s 指定的 ast-grep %q：%w", EnvBin, p, err)
+		}
+		if isShim(resolved) {
 			return nil, fmt.Errorf(
 				"找到的 ast-grep 是 %s 包装脚本，多行参数会被破坏："+
 					"请把环境变量 VICRULEFORGE_ASTGREP 指向原生的 ast-grep.exe",
-				p,
+				resolved,
 			)
 		}
-		return &Runner{Bin: p}, nil
+		return &Runner{Bin: resolved}, nil
 	}
 	p, err := exec.LookPath("ast-grep")
 	if err != nil {
