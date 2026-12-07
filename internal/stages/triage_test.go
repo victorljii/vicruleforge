@@ -24,7 +24,8 @@ func TestTriageSetsMetaAndAppliesOverrides(t *testing.T) {
 	sc := llm.NewScripted().Add("triage", triageOK)
 	d := &stages.Deps{LLM: sc, Lang: golang.New()}
 	s := triageSession()
-	if err := stages.Triage(context.Background(), d, s, stages.Overrides{Severity: "error"}); err != nil {
+	err := stages.Triage(context.Background(), d, s, stages.Overrides{Severity: "error"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if s.Meta.ID != "no-defer-in-loop" || s.Meta.Severity != "error" || s.Meta.Language != "go" {
@@ -57,8 +58,33 @@ func TestTriageRetriesOnceOnBadOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := sc.Requests[1].Messages
-	if len(second) != 3 || second[1].Role != "assistant" || !strings.Contains(second[2].Content, "不合格") {
+	if len(second) != 3 || second[1].Role != "assistant" ||
+		!strings.Contains(second[2].Content, "不合格") {
 		t.Fatalf("重试请求 = %+v", second)
+	}
+}
+
+func TestTriageDoesNotLeakFieldsAcrossRetries(t *testing.T) {
+	first := `{"verdict":"maybe","reason":"r","limitations":[],"rule_id":"a",` +
+		`"severity":"warning","message":"m"}`
+	second := `{"verdict":"expressible","reason":"r","limitations":[],` +
+		`"rule_id":"ok-rule","severity":"warning"}`
+	sc := llm.NewScripted().Add("triage", first, second)
+	d := &stages.Deps{LLM: sc, Lang: golang.New()}
+	err := stages.Triage(context.Background(), d, triageSession(), stages.Overrides{})
+	if err == nil {
+		t.Fatal("第二次省略 message 时不应因泄漏第一次的字段而通过")
+	}
+}
+
+func TestTriageRejectsTrailingJSONContent(t *testing.T) {
+	sc := llm.NewScripted().Add("triage", triageOK+" trailing", triageOK)
+	d := &stages.Deps{LLM: sc, Lang: golang.New()}
+	if err := stages.Triage(context.Background(), d, triageSession(), stages.Overrides{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.Requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(sc.Requests))
 	}
 }
 

@@ -3,7 +3,10 @@ package stages
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"reflect"
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/llm"
@@ -41,10 +44,14 @@ func callJSON(
 }
 
 func decodeStrict(s string, out any) error {
+	reflect.ValueOf(out).Elem().SetZero()
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("JSON 解析失败：%w", err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("JSON 后面有多余内容")
 	}
 	return nil
 }
