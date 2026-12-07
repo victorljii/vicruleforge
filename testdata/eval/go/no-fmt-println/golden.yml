@@ -1,0 +1,4 @@
+rule:
+  pattern:
+    context: func _() { fmt.Println($$$ARGS) }
+    selector: call_expression
