@@ -99,7 +99,7 @@ rule-tests/<id>-test.yml
 | :--- | :--- | :--- |
 | `cmd/vicruleforge` | 命令行入口（cobra）：解析参数、组装依赖、映射退出码 | 其余所有包 |
 | `internal/pipeline` | 状态机编排；持有一次运行的 `Session` | `stages`、`report` |
-| `internal/stages` | 每个阶段一个文件，统一签名 `func(ctx context.Context, s *Session) error` | `llm`、`astgrep`、`lang` |
+| `internal/stages` | 每个阶段一个文件，签名形如 `func(ctx context.Context, d *Deps, s *Session) error`；`Deps` 持有模型客户端、`ast-grep` 和语言插件 | `llm`、`astgrep`、`lang`、`rule` |
 | `internal/llm` | `Client` 接口、OpenAI 兼容实现、录制/回放实现 | 无内部依赖 |
 | `internal/astgrep` | 封装 `ast-grep` CLI：导出语法树、跑测试、扫描、检查版本 | 无内部依赖 |
 | `internal/rule` | 解析和校验规则 YAML，生成 `ast-grep` 测试文件 | 无内部依赖 |
@@ -147,19 +147,25 @@ Go 插件的实现要点：
 
 ```go
 type Client interface {
-	// Complete 发送一次对话请求，返回符合 schema 的 JSON 原文。
-	Complete(ctx context.Context, req Request) (json.RawMessage, error)
+	// Complete 发送一次对话请求，Response.Content 是模型输出的 JSON 文本。
+	Complete(ctx context.Context, req Request) (Response, error)
 }
 
 type Request struct {
-	Stage    string // 用于日志和录制回放的键
-	System   string
-	Messages []Message
-	Schema   json.RawMessage // 期望输出的 JSON Schema
+	Stage      string // 用于日志和录制回放的键
+	System     string
+	Messages   []Message
+	SchemaName string
+	Schema     json.RawMessage // 期望输出的 JSON Schema
+}
+
+type Response struct {
+	Content string
+	Usage   Usage // token 用量，写入运行记录
 }
 ```
 
-- OpenAI 兼容实现优先使用 `response_format: json_schema`；服务端不支持时退回 `json_object`。无论哪种方式，都会在本地按 schema 再校验一遍。
+- OpenAI 兼容实现优先使用 `response_format: json_schema`；服务端以 400 拒绝该格式时，退回 `json_object` 并把 schema 写进 system prompt。无论哪种方式，各阶段都会把输出严格解码成结构体（不允许未知字段）再逐字段检查；不合格时把错误告诉模型重新请求一次。
 - 录制/回放实现按 `Stage` 和请求内容哈希保存响应，供端到端测试使用。
 
 ### 3.5 ast-grep 封装
@@ -197,6 +203,10 @@ type Request struct {
 | 6 | 回测 | 确定性 | 通过校验的规则、`--repo` | 总命中数、文件数、抽样 |
 | 7 | 确认 | 人工 | 回测报告 | 接受 → 写入产物；反馈 → 阶段 8；放弃 → 退出码 4 |
 | 8 | 迭代 | LLM | 当前规则、带编号的抽样、反馈、新增用例 | 新的规则 YAML，回到阶段 4 |
+
+阶段 2 里补全和语法检查用户示例的部分（`Prepare`）提前到分诊之前执行，示例有语法错误时不必浪费一次模型调用；导出语法树（`Inspect`）仍在分诊之后。
+
+生成和修复阶段的模型只输出规则主体（`rule`，以及可选的 `constraints`、`utils`）；`id`、`language`、`severity`、`message` 由程序根据分诊结果和命令行参数拼进去，避免模型改动这些字段。
 
 ### 4.3 关键约束
 
