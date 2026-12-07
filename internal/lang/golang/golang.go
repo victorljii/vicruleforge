@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"strings"
@@ -38,23 +39,20 @@ func (g Go) Normalize(snippet string) (string, error) {
 	candidates := []string{
 		s + "\n",
 		"package p\n\n" + s + "\n",
-		"package p\n\nfunc _() {\n" + indent(s) + "\n}\n",
+		"package p\n\nfunc _() {\n" + s + "\n}\n",
 	}
 	var err error
-	for _, c := range candidates {
+	for i, c := range candidates {
 		if err = g.Check(c); err == nil {
+			if i == 2 {
+				formatted, formatErr := format.Source([]byte(c))
+				if formatErr != nil {
+					return "", fmt.Errorf("格式化补全代码失败：%w", formatErr)
+				}
+				return string(formatted), nil
+			}
 			return c, nil
 		}
 	}
 	return "", fmt.Errorf("补全后仍无法解析：%w", err)
-}
-
-func indent(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		if l != "" {
-			lines[i] = "\t" + l
-		}
-	}
-	return strings.Join(lines, "\n")
 }

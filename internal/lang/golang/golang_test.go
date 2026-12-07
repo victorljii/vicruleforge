@@ -41,6 +41,16 @@ func TestNormalizeErrors(t *testing.T) {
 	}
 }
 
+func TestNormalizeKeepsRawStringContents(t *testing.T) {
+	got, err := golang.New().Normalize("x := `a\nb`\n_ = x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "`a\nb`") {
+		t.Fatalf("原始字符串内容被改写：%q", got)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	g := golang.New()
 	if err := g.Check("package p\n\nfunc f() {}\n"); err != nil {
