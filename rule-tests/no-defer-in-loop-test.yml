@@ -1,0 +1,42 @@
+id: no-defer-in-loop
+valid:
+  - |
+    package p
+
+    func f(paths []string) {
+    	for _, p := range paths {
+    		func() {
+    			f, _ := os.Open(p)
+    			defer f.Close()
+    		}()
+    	}
+    }
+  - |
+    package p
+
+    func f() {
+    	defer x()
+    	for {
+    		break
+    	}
+    }
+invalid:
+  - |
+    package p
+
+    func f(paths []string) {
+    	for _, p := range paths {
+    		f, _ := os.Open(p)
+    		defer f.Close()
+    	}
+    }
+  - |
+    package p
+
+    func f() {
+    	for i := 0; i < 3; i++ {
+    		if i > 1 {
+    			defer x()
+    		}
+    	}
+    }

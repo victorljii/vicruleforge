@@ -1,0 +1,28 @@
+id: use-errorf
+valid:
+  - |
+    package p
+
+    func f(id int) error {
+    	return fmt.Errorf("bad id %d", id)
+    }
+  - |
+    package p
+
+    func f() error {
+    	return errors.New("plain")
+    }
+invalid:
+  - |
+    package p
+
+    func f(id int) error {
+    	return errors.New(fmt.Sprintf("bad id %d", id))
+    }
+  - |
+    package p
+
+    func f(a string, b error) error {
+    	err := errors.New(fmt.Sprintf("%s: %v", a, b))
+    	return err
+    }

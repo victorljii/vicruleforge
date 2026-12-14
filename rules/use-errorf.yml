@@ -1,0 +1,8 @@
+id: use-errorf
+language: go
+severity: warning
+message: 不要写 errors.New(fmt.Sprintf(...))，应直接用 fmt.Errorf。
+rule:
+  pattern:
+    context: func _() { errors.New(fmt.Sprintf($$$ARGS)) }
+    selector: call_expression

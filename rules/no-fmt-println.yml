@@ -1,0 +1,8 @@
+id: no-fmt-println
+language: go
+severity: warning
+message: 禁止使用 fmt.Println，请改用项目的日志库。
+rule:
+  pattern:
+    context: func _() { fmt.Println($$$ARGS) }
+    selector: call_expression

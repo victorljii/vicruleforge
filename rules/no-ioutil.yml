@@ -1,0 +1,8 @@
+id: no-ioutil
+language: go
+severity: warning
+message: io/ioutil 已废弃，改用 io 和 os 包里的对应函数。
+rule:
+  pattern:
+    context: func _() { ioutil.$FUNC($$$ARGS) }
+    selector: call_expression
