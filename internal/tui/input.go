@@ -160,7 +160,7 @@ func (m *inputModel) completionInput() (string, bool) {
 		return "", false
 	}
 	switch m.spec.Complete {
-	case ask.CompleteGoFiles:
+	case ask.CompleteFiles:
 		v = strings.TrimLeft(v, " ")
 		if !strings.HasPrefix(v, "@") {
 			return "", false
@@ -178,7 +178,7 @@ func (m *inputModel) refresh() {
 		m.cands, m.showCands = nil, false
 		return
 	}
-	m.cands = Complete(m.base, typed, m.spec.Complete)
+	m.cands = Complete(m.base, typed, m.spec.Complete, m.spec.Extensions...)
 	m.sel = 0
 	m.showCands = len(m.cands) > 0
 }
@@ -186,7 +186,7 @@ func (m *inputModel) refresh() {
 func (m *inputModel) accept() {
 	c := m.cands[m.sel]
 	prefix := ""
-	if m.spec.Complete == ask.CompleteGoFiles {
+	if m.spec.Complete == ask.CompleteFiles {
 		prefix = "@"
 	}
 	m.ta.SetValue(prefix + c.Insert)

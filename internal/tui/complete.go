@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,7 +24,7 @@ type Candidate struct {
 }
 
 // Complete 列出 typed 所在目录下与最后一段匹配的条目，只看一层，相对路径基于 base。
-func Complete(base, typed string, mode ask.Complete) []Candidate {
+func Complete(base, typed string, mode ask.Complete, extensions ...string) []Candidate {
 	quoted := strings.HasPrefix(typed, `"`)
 	t := strings.ReplaceAll(strings.TrimPrefix(typed, `"`), `\`, "/")
 	dirPart, prefix := "", t
@@ -49,7 +50,7 @@ func Complete(base, typed string, mode ask.Complete) []Candidate {
 		if isDir && skippedDirs[name] {
 			continue
 		}
-		if !isDir && (mode == ask.CompleteDirs || filepath.Ext(name) != ".go") {
+		if !isDir && (mode != ask.CompleteFiles || !slices.Contains(extensions, strings.ToLower(filepath.Ext(name)))) {
 			continue
 		}
 		if !strings.Contains(strings.ToLower(name), lower) {

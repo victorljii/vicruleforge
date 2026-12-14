@@ -60,7 +60,7 @@ func pressEnterAndWait(t *testing.T, m inputModel, c *clock) (inputModel, tea.Cm
 
 func TestInputCompletesFilesAndDirs(t *testing.T) {
 	root := mkTree(t, "internal/x.go", "a.go")
-	m, c := newTestInput(ask.Text{Title: "t", Multiline: true, Complete: ask.CompleteGoFiles}, root)
+	m, c := newTestInput(ask.Text{Title: "t", Multiline: true, Complete: ask.CompleteFiles, Extensions: []string{".go"}}, root)
 	m, _ = send(t, m, runes("@in"))
 	if !m.showCands || len(m.cands) != 1 || m.cands[0].Insert != "internal/" {
 		t.Fatalf("cands = %+v", m.cands)
@@ -82,7 +82,7 @@ func TestInputCompletesFilesAndDirs(t *testing.T) {
 
 func TestInputCompletionStopsAtLineRange(t *testing.T) {
 	root := mkTree(t, "a.go")
-	m, _ := newTestInput(ask.Text{Title: "t", Multiline: true, Complete: ask.CompleteGoFiles}, root)
+	m, _ := newTestInput(ask.Text{Title: "t", Multiline: true, Complete: ask.CompleteFiles, Extensions: []string{".go"}}, root)
 	m, _ = send(t, m, runes("@a.go#"))
 	if m.showCands {
 		t.Fatal("出现 # 后不应再补全")
@@ -91,7 +91,7 @@ func TestInputCompletionStopsAtLineRange(t *testing.T) {
 
 func TestInputEscClosesCandidates(t *testing.T) {
 	root := mkTree(t, "a.go")
-	m, _ := newTestInput(ask.Text{Title: "t", Multiline: true, Complete: ask.CompleteGoFiles}, root)
+	m, _ := newTestInput(ask.Text{Title: "t", Multiline: true, Complete: ask.CompleteFiles, Extensions: []string{".go"}}, root)
 	m, _ = send(t, m, runes("@"))
 	m, _ = send(t, m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.showCands {

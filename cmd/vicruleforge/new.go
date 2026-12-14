@@ -17,6 +17,7 @@ import (
 	"github.com/victorljii/vicruleforge/internal/home"
 	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
+	"github.com/victorljii/vicruleforge/internal/lang/jvm"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/pipeline"
 	"github.com/victorljii/vicruleforge/internal/rule"
@@ -30,6 +31,7 @@ import (
 var stdinIsTerminal = func() bool { return tui.IsTerminal(os.Stdin) }
 
 type newOptions struct {
+	language  string
 	spec      string
 	bad       []string
 	good      []string
@@ -50,6 +52,7 @@ func newNewCmd(stdout, stderr io.Writer) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
+	f.StringVar(&o.language, "lang", "", "目标语言：go / java / kotlin，默认 go，继续草稿时沿用原语言")
 	f.StringVar(&o.spec, "spec", "", "规范：这条规则要检查什么")
 	f.StringArrayVar(&o.bad, "bad", nil, "违规示例文件，可多次指定")
 	f.StringArrayVar(&o.good, "good", nil, "合规示例文件，可多次指定")
@@ -76,6 +79,19 @@ func runNew(ctx context.Context, id string, o newOptions, stdout, stderr io.Writ
 	}
 	if o.yes && strings.TrimSpace(o.spec) == "" {
 		return errors.New("--yes 需要同时给出 --spec")
+	}
+	// 片段检查与流水线分开，避免向导后续编辑的内容写入上一次生成的运行记录。
+	var syntax astgrep.Runner
+	dump := func(id, src string) (string, error) { return syntax.DumpCST(ctx, id, src) }
+	languages := lang.NewRegistry(golang.New(), jvm.NewJava(dump), jvm.NewKotlin(dump))
+	o.language = strings.ToLower(strings.TrimSpace(o.language))
+	target := o.language
+	if target == "" {
+		target = lang.DefaultID
+	}
+	l, err := languages.Get(target)
+	if err != nil {
+		return err
 	}
 	bad, err := readFiles(o.bad)
 	if err != nil {
@@ -109,25 +125,33 @@ func runNew(ctx context.Context, id string, o newOptions, stdout, stderr io.Writ
 	if _, err := ag.CheckVersion(ctx); err != nil {
 		return err
 	}
-	l, err := lang.NewRegistry(golang.New()).Get("go")
-	if err != nil {
-		return err
-	}
-	f := &forge{cfg: cfg, ag: ag, lang: l, runsDir: filepath.Join(dataDir, "runs"), stderr: stderr}
+	syntax.Bin = ag.Bin
+	f := &forge{cfg: cfg, ag: ag, runsDir: filepath.Join(dataDir, "runs"), stderr: stderr}
 
 	if !interactive {
-		return runOnce(ctx, f, pipeline.Input{
+		return runOnce(ctx, f, l, pipeline.Input{
 			Spec: o.spec, Bad: codes(bad), Good: codes(good),
 			Overrides: stages.Overrides{RuleID: id, Severity: o.severity},
 			MaxRepair: o.maxRepair,
 		}, stdout, stderr)
 	}
-	w := &wizard.Wizard{
-		Ask:   tui.Terminal{In: os.Stdin, Out: stderr, Base: cwd},
-		Store: draft.Store{Dir: filepath.Join(dataDir, "drafts")},
-		Lang:  l,
-		Generate: func(ctx context.Context, d draft.Draft) (*draft.Result, error) {
-			res, err := f.run(ctx, pipeline.Input{
+	w := interactiveWizard(f, languages, dataDir, cwd, o, stderr)
+	return w.Run(ctx, id, wizard.Seed{
+		Language: o.language,
+		Spec:     strings.TrimSpace(o.spec),
+		Severity: o.severity,
+		Bad:      seedCases(cwd, draft.ExpectInvalid, bad),
+		Good:     seedCases(cwd, draft.ExpectValid, good),
+	})
+}
+
+func interactiveWizard(f *forge, languages *lang.Registry, dataDir, cwd string, o newOptions, stderr io.Writer) *wizard.Wizard {
+	return &wizard.Wizard{
+		Ask:       tui.Terminal{In: os.Stdin, Out: stderr, Base: cwd},
+		Store:     draft.Store{Dir: filepath.Join(dataDir, "drafts")},
+		Languages: languages,
+		Generate: func(ctx context.Context, l lang.Language, d draft.Draft) (*draft.Result, error) {
+			res, err := f.run(ctx, l, pipeline.Input{
 				Spec: d.Spec, Bad: d.Codes(draft.ExpectInvalid), Good: d.Codes(draft.ExpectValid),
 				Overrides: stages.Overrides{RuleID: d.ID, Severity: d.Severity},
 				MaxRepair: o.maxRepair,
@@ -141,22 +165,16 @@ func runNew(ctx context.Context, id string, o newOptions, stdout, stderr io.Writ
 		Out:     stderr,
 		Cwd:     cwd,
 	}
-	return w.Run(ctx, id, wizard.Seed{
-		Spec:     strings.TrimSpace(o.spec),
-		Severity: o.severity,
-		Bad:      seedCases(cwd, draft.ExpectInvalid, bad),
-		Good:     seedCases(cwd, draft.ExpectValid, good),
-	})
 }
 
-func runOnce(ctx context.Context, f *forge, in pipeline.Input, stdout, stderr io.Writer) error {
+func runOnce(ctx context.Context, f *forge, l lang.Language, in pipeline.Input, stdout, stderr io.Writer) error {
 	if len(in.Bad) == 0 {
 		fmt.Fprintln(stderr, "警告：没有提供违规示例（--bad），规则只能靠模型生成的用例验证，可信度更低。")
 	}
 	if len(in.Good) == 0 {
 		fmt.Fprintln(stderr, "提示：没有提供合规示例（--good），无法检查规则会不会误报你关心的写法。")
 	}
-	res, err := f.run(ctx, in)
+	res, err := f.run(ctx, l, in)
 	if err != nil {
 		return err
 	}
@@ -171,7 +189,6 @@ func runOnce(ctx context.Context, f *forge, in pipeline.Input, stdout, stderr io
 type forge struct {
 	cfg     llmConfig
 	ag      *astgrep.Runner
-	lang    lang.Language
 	runsDir string
 	stderr  io.Writer
 }
@@ -197,7 +214,7 @@ func (f *forge) start() (*runlog.Log, llm.Client, error) {
 
 const suggestBatch = 4
 
-func (f *forge) suggest(ctx context.Context, req wizard.SuggestRequest) ([]wizard.Suggestion, error) {
+func (f *forge) suggest(ctx context.Context, l lang.Language, req wizard.SuggestRequest) ([]wizard.Suggestion, error) {
 	_, client, err := f.start()
 	if err != nil {
 		return nil, err
@@ -206,7 +223,7 @@ func (f *forge) suggest(ctx context.Context, req wizard.SuggestRequest) ([]wizar
 	for _, c := range req.Existing {
 		existing = append(existing, stages.Example{Expect: stages.Expect(c.Expect), Code: c.Code})
 	}
-	sugs, warnings, err := stages.Suggest(ctx, &stages.Deps{LLM: client, Lang: f.lang}, stages.SuggestInput{
+	sugs, warnings, err := stages.Suggest(ctx, &stages.Deps{LLM: client, Lang: l}, stages.SuggestInput{
 		Spec: req.Spec, Expect: stages.Expect(req.Expect), Existing: existing, Hint: req.Hint, Count: suggestBatch,
 	})
 	if err != nil {
@@ -222,14 +239,14 @@ func (f *forge) suggest(ctx context.Context, req wizard.SuggestRequest) ([]wizar
 	return out, nil
 }
 
-func (f *forge) run(ctx context.Context, in pipeline.Input) (*pipeline.Result, error) {
+func (f *forge) run(ctx context.Context, l lang.Language, in pipeline.Input) (*pipeline.Result, error) {
 	log, client, err := f.start()
 	if err != nil {
 		return nil, err
 	}
 	fmt.Fprintf(f.stderr, "运行记录：%s\n", log.Dir())
 	p := &pipeline.Pipeline{
-		Deps:     &stages.Deps{LLM: client, AstGrep: f.ag, Lang: f.lang},
+		Deps:     &stages.Deps{LLM: client, AstGrep: f.ag, Lang: l},
 		Log:      log,
 		Progress: f.stderr,
 	}

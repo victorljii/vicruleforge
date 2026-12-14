@@ -23,10 +23,10 @@ vet:
 fmt:
 	gofmt -l .
 
-# 试用：make run ID=no-defer-in-loop，进入交互向导；
+# 试用：make run ID=no-defer-in-loop 或 make run ID=no-println TARGET_LANG=kotlin；
 # 也可以一次给齐：make run ID=no-defer-in-loop SPEC="for 循环体里禁止直接 defer" BAD=bad.go GOOD=good.go
 run: build
-	./$(BINARY) new $(ID) $(if $(SPEC),--spec "$(SPEC)") $(if $(BAD),--bad $(BAD)) $(if $(GOOD),--good $(GOOD))
+	./$(BINARY) new $(ID) $(if $(TARGET_LANG),--lang $(TARGET_LANG)) $(if $(SPEC),--spec "$(SPEC)") $(if $(BAD),--bad $(BAD)) $(if $(GOOD),--good $(GOOD))
 
 clean:
 	rm -f $(BINARY) vicruleforge vicruleforge.exe

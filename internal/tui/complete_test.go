@@ -55,9 +55,25 @@ func TestCompleteGoFiles(t *testing.T) {
 		{"missing/", nil},
 	}
 	for _, tt := range tests {
-		got := names(Complete(root, tt.typed, ask.CompleteGoFiles))
+		got := names(Complete(root, tt.typed, ask.CompleteFiles, ".go"))
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("Complete(%q) = %q, want %q", tt.typed, got, tt.want)
+		}
+	}
+}
+
+func TestCompleteSourceExtensions(t *testing.T) {
+	root := mkTree(t, "src/", "Demo.java", "Demo.kt", "Script.kts", "demo.go")
+	for _, tt := range []struct {
+		exts []string
+		want []string
+	}{
+		{[]string{".java"}, []string{"src/", "Demo.java"}},
+		{[]string{".kt", ".kts"}, []string{"src/", "Demo.kt", "Script.kts"}},
+	} {
+		got := names(Complete(root, "", ask.CompleteFiles, tt.exts...))
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%q: got %q, want %q", tt.exts, got, tt.want)
 		}
 	}
 }
@@ -74,7 +90,7 @@ func TestCompleteDirsOnly(t *testing.T) {
 func TestCompleteAbsolutePath(t *testing.T) {
 	root := mkTree(t, "sub/a.go")
 	typed := filepath.ToSlash(root) + "/sub/"
-	got := Complete(t.TempDir(), typed, ask.CompleteGoFiles)
+	got := Complete(t.TempDir(), typed, ask.CompleteFiles, ".go")
 	if len(got) != 1 || got[0].Insert != typed+"a.go" {
 		t.Fatalf("got %+v", got)
 	}

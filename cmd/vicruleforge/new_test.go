@@ -35,9 +35,9 @@ func TestForgeSuggestWritesRunLog(t *testing.T) {
 	var errb bytes.Buffer
 	f := &forge{
 		cfg: llmConfig{BaseURL: srv.URL, APIKey: "k", Model: "m"},
-		ag:  &astgrep.Runner{}, lang: golang.New(), runsDir: runs, stderr: &errb,
+		ag:  &astgrep.Runner{}, runsDir: runs, stderr: &errb,
 	}
-	sugs, err := f.suggest(context.Background(), wizard.SuggestRequest{
+	sugs, err := f.suggest(context.Background(), golang.New(), wizard.SuggestRequest{
 		Spec: "for 循环里禁止 defer", Expect: draft.ExpectInvalid,
 		Existing: []draft.Case{{Expect: draft.ExpectValid, Code: "x()\n"}},
 	})
@@ -57,6 +57,10 @@ func TestForgeSuggestWritesRunLog(t *testing.T) {
 }
 
 func fakeModel(t *testing.T) *httptest.Server {
+	return modelWithReplies(t, cannedByStage)
+}
+
+func modelWithReplies(t *testing.T, replies map[string]string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			ResponseFormat struct {
@@ -66,7 +70,7 @@ func fakeModel(t *testing.T) *httptest.Server {
 			} `json:"response_format"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		content, ok := cannedByStage[body.ResponseFormat.JSONSchema.Name]
+		content, ok := replies[body.ResponseFormat.JSONSchema.Name]
 		if !ok {
 			t.Errorf("意外的阶段 %q", body.ResponseFormat.JSONSchema.Name)
 			http.Error(w, "unknown", http.StatusInternalServerError)
@@ -76,6 +80,45 @@ func fakeModel(t *testing.T) *httptest.Server {
 			"choices": []any{map[string]any{"message": map[string]any{"content": content}}},
 		})
 	}))
+}
+
+func TestNewJVMLanguages(t *testing.T) {
+	ag := astgreptest.Runner(t)
+	t.Setenv(astgrep.EnvBin, ag.Bin)
+	t.Setenv("OPENAI_API_KEY", "test")
+	t.Setenv("VICRULEFORGE_MODEL", "fake")
+	for _, tt := range []struct {
+		id, ext, bad, good, kind, loop string
+	}{
+		{"java", ".java", "for (User u : users) { repo.save(u); }", "repo.save(u);", "method_invocation", "enhanced_for_statement"},
+		{"kotlin", ".kt", "for (u in users) { repo.save(u) }", "repo.save(u)", "call_expression", "for_statement"},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv(home.EnvHome, dir)
+			bad, good := filepath.Join(dir, "Bad"+tt.ext), filepath.Join(dir, "Good"+tt.ext)
+			for path, src := range map[string]string{bad: tt.bad, good: tt.good} {
+				if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := "rule:\n  kind: " + tt.kind + "\n  inside:\n    kind: " + tt.loop + "\n    stopBy: end\n"
+			synth, err := json.Marshal(map[string]any{"rule_body_yaml": body, "rationale": "r", "extra_cases": []any{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := modelWithReplies(t, map[string]string{"triage": cannedByStage["triage"], "synthesize": string(synth)})
+			defer srv.Close()
+			t.Setenv("OPENAI_BASE_URL", srv.URL)
+			var out, errb bytes.Buffer
+			code := run([]string{"new", "loop-call", "--lang", tt.id, "--spec", "禁止循环内调用方法",
+				"--bad", bad, "--good", good}, &out, &errb)
+			if code != 0 || !strings.Contains(out.String(), "language: "+tt.id) ||
+				!strings.Contains(out.String(), tt.bad) || !strings.Contains(errb.String(), "校验通过：2 条") {
+				t.Fatalf("退出码 %d：%s\n%s", code, out.String(), errb.String())
+			}
+		})
+	}
 }
 
 func TestNewEndToEnd(t *testing.T) {
@@ -165,6 +208,7 @@ func TestNewArgumentErrors(t *testing.T) {
 		{[]string{"new", "Bad Name"}, "规则名"},
 		{[]string{"new", "x", "--yes"}, "--yes 需要同时给出 --spec"},
 		{[]string{"new", "x", "--severity", "fatal"}, "--severity"},
+		{[]string{"new", "x", "--lang", "swift"}, "不支持的语言"},
 		{[]string{"new", "x"}, "交互向导"},
 		{[]string{"new", "x", "--spec", "禁止 X"}, "交互向导"},
 		{[]string{"new", "x", "--bad", bad}, "交互向导"},

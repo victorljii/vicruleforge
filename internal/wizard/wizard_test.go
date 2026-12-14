@@ -10,8 +10,11 @@ import (
 	"testing"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
+	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
+	"github.com/victorljii/vicruleforge/internal/lang/jvm"
 	"github.com/victorljii/vicruleforge/internal/pipeline"
 	"github.com/victorljii/vicruleforge/internal/stages"
 	"github.com/victorljii/vicruleforge/internal/wizard"
@@ -88,7 +91,10 @@ type fakeGen struct {
 	calls    []draft.Draft
 }
 
-func (g *fakeGen) generate(_ context.Context, d draft.Draft) (*draft.Result, error) {
+func (g *fakeGen) generate(_ context.Context, l lang.Language, d draft.Draft) (*draft.Result, error) {
+	if l.ID() != d.Language {
+		return nil, errors.New("生成语言与草稿不一致")
+	}
 	i := len(g.calls)
 	g.calls = append(g.calls, d)
 	if i < len(g.outcomes) && g.outcomes[i] != nil {
@@ -98,12 +104,14 @@ func (g *fakeGen) generate(_ context.Context, d draft.Draft) (*draft.Result, err
 }
 
 type fakeSuggest struct {
-	batches [][]wizard.Suggestion
-	errs    []error
-	reqs    []wizard.SuggestRequest
+	batches  [][]wizard.Suggestion
+	errs     []error
+	reqs     []wizard.SuggestRequest
+	language string
 }
 
-func (s *fakeSuggest) suggest(_ context.Context, req wizard.SuggestRequest) ([]wizard.Suggestion, error) {
+func (s *fakeSuggest) suggest(_ context.Context, l lang.Language, req wizard.SuggestRequest) ([]wizard.Suggestion, error) {
+	s.language = l.ID()
 	i := len(s.reqs)
 	req.Existing = append([]draft.Case(nil), req.Existing...)
 	s.reqs = append(s.reqs, req)
@@ -142,7 +150,7 @@ func newEnv(t *testing.T, script ...step) *env {
 		cwd:     cwd,
 	}
 	e.w = &wizard.Wizard{
-		Ask: e.ask, Store: e.store, Lang: golang.New(), Generate: e.gen.generate,
+		Ask: e.ask, Store: e.store, Languages: lang.NewRegistry(golang.New()), Generate: e.gen.generate,
 		Suggest: e.suggest.suggest, Out: e.out, Cwd: cwd,
 	}
 	return e
@@ -232,13 +240,92 @@ func TestResumeSkipsCompletedSteps(t *testing.T) {
 	if err := e.run(t, "r1", wizard.Seed{Spec: "被忽略"}); err != nil {
 		t.Fatal(err)
 	}
-	if e.gen.calls[0].Spec != "禁止 fmt.Println" {
+	if e.gen.calls[0].Spec != "禁止 fmt.Println" || e.gen.calls[0].Language != "go" {
 		t.Fatalf("spec = %q", e.gen.calls[0].Spec)
 	}
 	if !strings.Contains(e.out.String(), "已忽略") {
 		t.Fatalf("应当提示命令行参数被忽略：\n%s", e.out.String())
 	}
 	readFile(t, filepath.Join(e.cwd, "r1.yml"))
+}
+
+func TestResumeKotlinDraft(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "第 1 条违规用例", reply: "for (x in xs) { println(x) }"},
+		step{title: "第 2 条违规用例", reply: ""},
+		step{title: "第 1 条合规用例", reply: ""},
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "已通过测试", reply: "quit"},
+	)
+	ag := astgreptest.Runner(t)
+	kotlin := jvm.NewKotlin(func(id, code string) (string, error) { return ag.DumpCST(t.Context(), id, code) })
+	e.w.Languages = lang.NewRegistry(golang.New(), kotlin)
+	saveDraft(t, e.store, &draft.Draft{ID: "kt", Language: "kotlin", Spec: "循环内禁止打印"})
+	if err := e.run(t, "kt", wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	if e.gen.calls[0].Language != "kotlin" || !strings.Contains(e.out.String(), "kotlin") {
+		t.Fatalf("未恢复 Kotlin：%s", e.out)
+	}
+}
+
+func TestAnnotatedCasesAndAIEdit(t *testing.T) {
+	ag := astgreptest.Runner(t)
+	dump := func(id, code string) (string, error) { return ag.DumpCST(t.Context(), id, code) }
+	for _, tt := range []struct {
+		l         lang.Language
+		bad, good string
+	}{
+		{jvm.NewJava(dump), "@Override\npublic void run() { log(); }", "@Test void run() { work(); }"},
+		{jvm.NewKotlin(dump), "@Test\nfun run() { log() }", "@Test fun run() { work() }"},
+		{jvm.NewKotlin(dump), "@file:[JvmName(\"Demo\") JvmMultifileClass]\npackage demo\nfun main() = log()", "fun run() = work()"},
+	} {
+		t.Run(tt.l.ID(), func(t *testing.T) {
+			e := newEnv(t,
+				step{title: "第 1 条违规用例", reply: tt.bad},
+				step{title: "第 2 条违规用例", reply: ""},
+				step{title: "第 1 条合规用例", reply: "?ai"},
+				step{title: "怎么处理这条用例", reply: "edit"},
+				step{title: "修改这条用例", reply: tt.good},
+				step{title: "保留了 1 条", reply: "done"},
+				step{title: "第 2 条合规用例", reply: ""},
+				step{title: "下一步做什么", reply: "quit"},
+			)
+			e.w.Languages = lang.NewRegistry(tt.l)
+			e.suggest.batches = [][]wizard.Suggestion{{{Title: "允许", Code: tt.good}}}
+			if err := e.run(t, "log", wizard.Seed{Spec: "禁止 log", Language: tt.l.ID()}); !errors.Is(err, wizard.ErrAborted) {
+				t.Fatal(err)
+			}
+			d, err := e.store.Load("log")
+			if err != nil || e.suggest.language != tt.l.ID() || len(d.Cases) != 2 ||
+				d.Cases[0].Source != draft.SourcePaste || d.Cases[1].Source != draft.SourceAI {
+				t.Fatalf("草稿：%+v, %v", d, err)
+			}
+		})
+	}
+}
+
+func TestLanguageConflictKeepsOldDraft(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "rename"},
+		step{title: "新的规则名", reply: "fresh"},
+		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
+	)
+	e.w.Languages = lang.NewRegistry(golang.New(), jvm.NewJava(nil))
+	saveDraft(t, e.store, readyDraft("old"))
+	err := e.run(t, "old", wizard.Seed{Spec: "Java 规范", Language: "java"})
+	if !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	fresh, err := e.store.Load("fresh")
+	if err != nil || fresh.Language != "java" {
+		t.Fatalf("新草稿：%+v, %v", fresh, err)
+	}
+	old, err := e.store.Load("old")
+	if err != nil || old.Spec != "禁止 fmt.Println" || !strings.Contains(e.out.String(), "--lang") {
+		t.Fatalf("旧草稿：%+v, %v, %s", old, err, e.out)
+	}
 }
 
 func TestResumeAsksMissingGoodCases(t *testing.T) {

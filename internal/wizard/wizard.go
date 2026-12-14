@@ -22,6 +22,8 @@ var ErrAborted = errors.New("已中止，草稿已保存")
 
 // Seed 是命令行上已经给出的信息，只用于新建的草稿。
 type Seed struct {
+	// Language 为空时，继续已有草稿沿用原语言，新建使用默认语言。
+	Language string
 	Spec     string
 	Severity string
 	Bad      []draft.Case
@@ -33,19 +35,20 @@ func (s Seed) empty() bool {
 }
 
 // Generator 跑一次流水线，返回通过测试的规则和测试文件。
-type Generator func(ctx context.Context, d draft.Draft) (*draft.Result, error)
+type Generator func(ctx context.Context, l lang.Language, d draft.Draft) (*draft.Result, error)
 
 // Wizard 按步骤收集规范与用例，生成规则并写入用户选择的目录。
 type Wizard struct {
-	Ask      ask.Prompter
-	Store    draft.Store
-	Lang     lang.Language
-	Generate Generator
+	Ask       ask.Prompter
+	Store     draft.Store
+	Languages *lang.Registry
+	Generate  Generator
 	// Suggest 为空时不提供 AI 生成用例。
 	Suggest Suggester
 	Out     io.Writer
 	// Cwd 是引用文件和保存目录的相对路径起点。
-	Cwd string
+	Cwd      string
+	language lang.Language
 }
 
 type state int
@@ -58,8 +61,11 @@ const (
 )
 
 // Run 打开或新建名为 id 的草稿，补齐缺失步骤后生成并保存。
-func (w *Wizard) Run(ctx context.Context, id string, seed Seed) error {
+func (w Wizard) Run(ctx context.Context, id string, seed Seed) error {
 	d, err := w.open(id, seed)
+	if err == nil {
+		w.language, err = w.Languages.Get(d.Language)
+	}
 	if err == nil {
 		err = w.fill(ctx, d)
 	}
@@ -92,14 +98,25 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 	case err != nil:
 		return nil, err
 	}
+	if d.Language == "" {
+		d.Language = lang.DefaultID
+	}
 	w.printf("已有草稿 %s，更新于 %s：\n", id, d.UpdatedAt.Format("2006-01-02 15:04"))
 	w.printSummary(d)
-	key, err := w.Ask.Choose("怎么处理这份草稿？", []ask.Choice{
+	choices := []ask.Choice{
 		{Key: "continue", Label: "继续这份草稿"},
 		{Key: "rename", Label: "换个名字新建"},
-	})
+	}
+	if seed.Language != "" && seed.Language != d.Language {
+		w.printf("草稿语言 %s 与 --lang %s 不一致，请换名新建或省略 --lang 后继续。\n", d.Language, seed.Language)
+		choices[0] = ask.Choice{Key: "cancel", Label: "退出（保留原草稿）"}
+	}
+	key, err := w.Ask.Choose("怎么处理这份草稿？", choices)
 	if err != nil {
 		return nil, err
+	}
+	if key == "cancel" {
+		return d, ErrAborted
 	}
 	if key == "continue" {
 		if !seed.empty() {
@@ -128,7 +145,10 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 }
 
 func (w *Wizard) create(id string, seed Seed) (*draft.Draft, error) {
-	d := &draft.Draft{ID: id, Spec: seed.Spec, Severity: seed.Severity}
+	if seed.Language == "" {
+		seed.Language = lang.DefaultID
+	}
+	d := &draft.Draft{ID: id, Language: seed.Language, Spec: seed.Spec, Severity: seed.Severity}
 	d.Cases = append(append(d.Cases, seed.Bad...), seed.Good...)
 	if err := w.Store.Save(d); err != nil {
 		return nil, err
@@ -186,7 +206,7 @@ func (w *Wizard) fill(ctx context.Context, d *draft.Draft) error {
 func (w *Wizard) askSpec(d *draft.Draft) error {
 	v, err := w.Ask.Text(ask.Text{
 		Title:     "这条规则要检查什么？",
-		Hint:      "用一两句话描述约定，例如：for 循环体里禁止直接 defer。回车提交，Alt+Enter 换行",
+		Hint:      "目标语言：" + d.Language + "。用一两句话描述约定。回车提交，Alt+Enter 换行",
 		Default:   d.Spec,
 		Multiline: true,
 		Validate: func(v string) error {
@@ -257,7 +277,7 @@ func (w *Wizard) review(ctx context.Context, d *draft.Draft) (state, error) {
 }
 
 func (w *Wizard) generate(ctx context.Context, d *draft.Draft) (state, error) {
-	res, err := w.Generate(ctx, *d)
+	res, err := w.Generate(ctx, w.language, *d)
 	if err == nil {
 		d.Result = res
 		if err := w.Store.Save(d); err != nil {
@@ -324,8 +344,8 @@ func (w *Wizard) printSummary(d *draft.Draft) {
 	if s := strings.TrimSpace(d.Spec); s != "" {
 		spec = firstLine(s, 60)
 	}
-	w.printf("  规则名：%s\n  规范：%s\n  用例：违规 %d 条，合规 %d 条\n",
-		d.ID, spec, d.Count(draft.ExpectInvalid), d.Count(draft.ExpectValid))
+	w.printf("  规则名：%s\n  目标语言：%s\n  规范：%s\n  用例：违规 %d 条，合规 %d 条\n",
+		d.ID, d.Language, spec, d.Count(draft.ExpectInvalid), d.Count(draft.ExpectValid))
 }
 
 func (w *Wizard) showResult(d *draft.Draft) {

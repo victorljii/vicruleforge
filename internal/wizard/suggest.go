@@ -7,6 +7,7 @@ import (
 
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/lang"
 )
 
 // Suggestion 是一条待审阅的用例。
@@ -25,7 +26,7 @@ type SuggestRequest struct {
 }
 
 // Suggester 让 AI 生成一批用例，返回的代码都已经能补全成合法源码。
-type Suggester func(ctx context.Context, req SuggestRequest) ([]Suggestion, error)
+type Suggester func(ctx context.Context, l lang.Language, req SuggestRequest) ([]Suggestion, error)
 
 // suggestCases 让 AI 生成一批用例并逐条审阅，用户可以要求再生成一批。
 // 调用失败只提示，不中断向导。
@@ -34,7 +35,7 @@ func (w *Wizard) suggestCases(ctx context.Context, d *draft.Draft, expect string
 	hint := ""
 	for {
 		w.printf("正在让 AI 生成%s用例…\n", label)
-		sugs, err := w.Suggest(ctx, SuggestRequest{Spec: d.Spec, Expect: expect, Existing: d.Cases, Hint: hint})
+		sugs, err := w.Suggest(ctx, w.language, SuggestRequest{Spec: d.Spec, Expect: expect, Existing: d.Cases, Hint: hint})
 		if err != nil {
 			if ctx.Err() != nil {
 				return ask.ErrCanceled
@@ -109,21 +110,20 @@ func (w *Wizard) reviewSuggestions(d *draft.Draft, expect string, sugs []Suggest
 }
 
 func (w *Wizard) editSuggestion(s Suggestion, expect string) (draft.Case, error) {
-	v, err := w.Ask.Text(ask.Text{
-		Title:     "修改这条用例",
-		Hint:      "回车提交，Alt+Enter 换行；也可以改成 @文件 引用",
-		Default:   strings.TrimRight(s.Code, "\n"),
-		Multiline: true,
-		Complete:  ask.CompleteGoFiles,
+	var c draft.Case
+	_, err := w.Ask.Text(ask.Text{
+		Title:      "修改这条用例",
+		Hint:       "回车提交，Alt+Enter 换行；也可以改成 @文件 引用",
+		Default:    strings.TrimRight(s.Code, "\n"),
+		Multiline:  true,
+		Complete:   ask.CompleteFiles,
+		Extensions: w.language.Extensions(),
 		Validate: func(v string) error {
-			_, err := w.parseCase(v, expect)
+			var err error
+			c, err = w.parseCase(v, expect)
 			return err
 		},
 	})
-	if err != nil {
-		return draft.Case{}, err
-	}
-	c, err := w.parseCase(v, expect)
 	if err != nil {
 		return draft.Case{}, err
 	}

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
@@ -32,11 +35,13 @@ func (w *Wizard) addCases(ctx context.Context, d *draft.Draft, expect string) er
 		} else {
 			hint += "。留空回车结束"
 		}
+		var c draft.Case
 		v, err := w.Ask.Text(ask.Text{
-			Title:     fmt.Sprintf("第 %d 条%s用例", n, label),
-			Hint:      hint,
-			Multiline: true,
-			Complete:  ask.CompleteGoFiles,
+			Title:      fmt.Sprintf("第 %d 条%s用例", n, label),
+			Hint:       hint,
+			Multiline:  true,
+			Complete:   ask.CompleteFiles,
+			Extensions: w.language.Extensions(),
 			Validate: func(v string) error {
 				switch strings.TrimSpace(v) {
 				case "":
@@ -50,7 +55,8 @@ func (w *Wizard) addCases(ctx context.Context, d *draft.Draft, expect string) er
 					}
 					return nil
 				}
-				_, err := w.parseCase(v, expect)
+				var err error
+				c, err = w.parseCase(v, expect)
 				return err
 			},
 		})
@@ -66,10 +72,6 @@ func (w *Wizard) addCases(ctx context.Context, d *draft.Draft, expect string) er
 			}
 			continue
 		}
-		c, err := w.parseCase(v, expect)
-		if err != nil {
-			return err
-		}
 		d.Cases = append(d.Cases, c)
 		if err := w.changed(d); err != nil {
 			return err
@@ -78,9 +80,29 @@ func (w *Wizard) addCases(ctx context.Context, d *draft.Draft, expect string) er
 	}
 }
 
+// 注解后可以跟参数、空格或换行，Kotlin 还允许 @file:[...] 分组注解。
+var annotation = regexp.MustCompile(`^@([\pL_][\pL\pN_.:]*)(?:\s|\(|\[)`)
+
+func (w *Wizard) isFileRef(v string) bool {
+	if !caseref.IsRef(v) {
+		return false
+	}
+	if w.language.ID() != "java" && w.language.ID() != "kotlin" {
+		return true
+	}
+	v = strings.TrimSpace(v)
+	m := annotation.FindStringSubmatch(v)
+	if m == nil {
+		return true
+	}
+	// @Demo.java 后再粘贴代码仍属于混合输入，交给 caseref.Parse 报错。
+	exts := w.language.Extensions()
+	return slices.Contains(exts, filepath.Ext(m[1])) || slices.Contains(exts, filepath.Ext(v))
+}
+
 // parseCase 把一次输入变成一条用例：要么一个 @ 引用，要么一段代码。
 func (w *Wizard) parseCase(v, expect string) (draft.Case, error) {
-	if caseref.IsRef(v) {
+	if w.isFileRef(v) {
 		ref, err := caseref.Parse(v)
 		if err != nil {
 			return draft.Case{}, err
@@ -89,12 +111,12 @@ func (w *Wizard) parseCase(v, expect string) (draft.Case, error) {
 		if err != nil {
 			return draft.Case{}, err
 		}
-		if _, err := w.Lang.Normalize(code); err != nil {
+		if _, err := w.language.Normalize(code); err != nil {
 			return draft.Case{}, fmt.Errorf("所选行不是完整的代码片段，请调整行号：%v", err)
 		}
 		return draft.Case{Expect: expect, Source: ref.String(), Code: code}, nil
 	}
-	if _, err := w.Lang.Normalize(v); err != nil {
+	if _, err := w.language.Normalize(v); err != nil {
 		return draft.Case{}, fmt.Errorf("代码无法解析：%v", err)
 	}
 	code := strings.Trim(strings.ReplaceAll(v, "\r\n", "\n"), "\n") + "\n"

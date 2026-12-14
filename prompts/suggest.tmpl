@@ -18,8 +18,11 @@ Additional request from the user: {{.Hint}}
 {{end}}
 Rules:
 - Do not repeat a confirmed example.
-- Keep each example to a few lines. A bare statement or a function is fine; the package clause is optional.
-- The code must be valid {{.Lang}} once a package clause and an enclosing function are added if needed.
+- Keep each example to a few lines of syntactically valid {{.Lang}}.
+{{if eq .Lang "java"}}- Use a complete class, a method, or complete Java statements including required semicolons.
+{{else if eq .Lang "kotlin"}}- Use top-level declarations, functions, or complete Kotlin statements. Keep lambda bodies intact.
+{{else}}- A bare statement or a function is fine; the package clause is optional.
+{{end -}}
 - Rely only on syntax; do not depend on type information or other files.
 
 Return JSON with:

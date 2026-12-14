@@ -9,13 +9,23 @@ import (
 
 // DumpAST 返回 code 的语法树，只含具名节点。
 func (r *Runner) DumpAST(ctx context.Context, langID, code string) (string, error) {
+	return r.dumpTree(ctx, langID, code, "ast")
+}
+
+// DumpCST 保留标点节点，以便发现解析器补出的 MISSING 右括号等语法错误。
+func (r *Runner) DumpCST(ctx context.Context, langID, code string) (string, error) {
+	return r.dumpTree(ctx, langID, code, "cst")
+}
+
+func (r *Runner) dumpTree(ctx context.Context, langID, code, format string) (string, error) {
 	empty, err := os.MkdirTemp("", "vicruleforge-empty-*")
 	if err != nil {
 		return "", fmt.Errorf("创建临时目录失败：%w", err)
 	}
 	defer os.RemoveAll(empty)
-	args := []string{"run", "--lang", langID, "--debug-query=ast", "--color", "never"}
-	args = append(args, "--pattern", code, empty)
+	args := []string{"run", "--lang", langID, "--debug-query=" + format, "--color", "never"}
+	// 绑定参数值，避免把 --i 等前置自减语句识别为命令行选项。
+	args = append(args, "--pattern="+code, empty)
 	e, err := r.exec(ctx, "", args...)
 	if err != nil {
 		return "", err
@@ -33,7 +43,7 @@ func ExtractDebugTree(stderr string) (string, bool) {
 	lines := strings.Split(strings.ReplaceAll(stderr, "\r\n", "\n"), "\n")
 	start := -1
 	for i, l := range lines {
-		if strings.HasPrefix(l, "Debug AST:") {
+		if strings.HasPrefix(l, "Debug AST:") || strings.HasPrefix(l, "Debug CST:") {
 			start = i + 1
 			break
 		}

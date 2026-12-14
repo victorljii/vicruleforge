@@ -4,13 +4,13 @@
 
 模型只参与生成规则这一步。产物是普通的 `ast-grep` 规则文件，在 CI 或 pre-commit 里运行时不需要任何模型。
 
-目前支持的目标语言只有 Go。
+支持 Go、Java 和 Kotlin。每条规则针对一种语言，默认 Go。
 
 ## 它做什么
 
 `vicruleforge new <规则名>` 在终端里一步步引导你写出规范和正反例，然后跑一条固定的流水线：
 
-1. **补全示例**：Go 的代码片段补上 `package` 子句、裸语句包进函数，并检查语法。
+1. **补全示例**：根据目标语言补充必要的包、类或函数，检查语法。完整源文件可以直接使用。
 2. **分诊**：模型判断这条规范能不能用 AST 规则表达。需要类型、数据流或跨文件信息的规范会被拒绝，而不是硬凑一条高误报的规则。
 3. **生成**：对着真实的语法树写规则主体，并补充正反例。
 4. **校验**：每条用例单独扫描，判定漏报（该命中没命中）和误报（不该命中却命中）。
@@ -20,7 +20,7 @@
 
 ## 安装
 
-需要 Go 1.25 和 `ast-grep` 0.51.3 或更高版本。
+需要 Go 1.25 和 `ast-grep` 0.51.3 或更高版本。Java 和 Kotlin 使用 ast-grep 内置的语法解析器，不需要 JDK 或 Kotlin 编译器。语法检查不保证代码可编译，也不解析调用链。
 
 ```bash
 go install github.com/victorljii/vicruleforge/cmd/vicruleforge@latest
@@ -37,7 +37,11 @@ go install github.com/victorljii/vicruleforge/cmd/vicruleforge@latest
 
 ```powershell
 vicruleforge new no-defer-in-loop
+vicruleforge new no-db-in-loop --lang java
+vicruleforge new no-println --lang kotlin
 ```
+
+例如，创建 Java 规则时，规范可写「禁止在普通 for 和增强 for 循环内直接调用 `repo.save`」。违规用例粘贴 `for (User u : users) { repo.save(u); }`，合规用例粘贴 `repo.save(u);`。Kotlin 规则可直接粘贴 `fun greet() { println("hello") }` 或引用 `.kt` 文件。
 
 `<规则名>` 就是规则 ID，只能包含小写字母、数字和连字符。向导会依次询问：
 
@@ -56,11 +60,11 @@ vicruleforge new no-defer-in-loop
 | `@service/user.go#12-20` | 第 12 到 20 行，也可以写 `#L12-L20` |
 | `@"my dir/a.go"#3-5` | 路径带空格时加引号 |
 
-输入 `@` 后会列出当前目录下的子目录和 `.go` 文件，继续输入可以过滤，上下键选择，Tab 确认。所选行必须是完整的代码片段，比如不能只截半个 `if` 块，否则会当场提示调整行号。
+输入 `@` 后会列出子目录和当前语言的源文件（Go：`.go`，Java：`.java`，Kotlin：`.kt` 和 `.kts`）。继续输入可以过滤，上下键选择，Tab 确认。所选行应是完整的代码片段，例如 `@src/UserService.java#12-20`。也可以直接粘贴以 `@Override`、`@Test` 等注解开头的方法。
 
 不想自己写用例时，在用例输入框里输入 `?ai` 回车，或者在复核菜单里选「让 AI 生成违规用例」「让 AI 生成合规用例」。AI 会参考规范和已有用例，一次生成 4 条没覆盖到的写法；生成合规用例时，会优先写看起来像违规、其实合规的边界例子。每条都会展示代码，由你选择保留、修改后保留或丢弃。一批审完可以再要一批，并附一句要求，比如「多来几个嵌套在 if 里的」。保留下来的用例和手写的一样，是生成规则时的标准答案，所以要认真看：AI 写错的用例会把规则带偏。
 
-每完成一步，草稿都会保存。中途按 Ctrl+C 退出后，再运行同一个 `vicruleforge new <规则名>` 就从中断的地方继续；也可以选择换个名字新建。
+每完成一步，草稿都会保存。中途按 Ctrl+C 退出后，运行 `vicruleforge new <规则名>` 会沿用草稿的语言（旧版草稿按 Go 处理）。如果指定了与草稿不同的 `--lang`，可以换个名字新建，原草稿保留。
 
 可以直接粘贴多行代码。支持括号粘贴的终端会把整段内容作为一次输入；不支持的终端（包括 Windows 控制台）里，紧跟在其他按键前后到达的回车会当成换行，不会提前提交。
 
@@ -71,6 +75,8 @@ vicruleforge new no-defer-in-loop
 ```powershell
 vicruleforge new no-defer-in-loop --spec "for 循环体里禁止直接 defer，应抽成函数" `
   --bad bad.go --good good.go
+vicruleforge new no-println --lang kotlin --spec "禁止调用 println" `
+  --bad Bad.kt --good Good.kt
 ```
 
 缺少信息又不在终端里运行时（比如在管道里），命令会报错说明缺什么，不会卡在提问上。
@@ -79,6 +85,7 @@ vicruleforge new no-defer-in-loop --spec "for 循环体里禁止直接 defer，�
 
 | 参数 | 说明 | 默认 |
 | :--- | :--- | :--- |
+| `--lang` | 目标语言：`go`、`java`、`kotlin` | 新建用 `go`，继续时沿用草稿语言 |
 | `--spec` | 规范：这条规则要检查什么 | 无，向导里询问 |
 | `--bad` | 违规示例文件，可多次指定 | 无，向导里询问 |
 | `--good` | 合规示例文件，可多次指定 | 无，向导里询问 |
@@ -132,6 +139,7 @@ make vet      # 静态检查
 
 ```bash
 make run ID=no-defer-in-loop
+make run ID=no-db-in-loop TARGET_LANG=java
 make run ID=no-defer-in-loop SPEC="for 循环体里禁止直接 defer，应抽成函数" BAD=bad.go GOOD=good.go
 ```
 
@@ -191,7 +199,6 @@ ast-grep scan
 - 合并项目的 `sgconfig.yml`
 - 在真实仓库上回测，展示命中样本并让你确认或反馈
 - 生成 `fix` 自动修复
-- Go 以外的语言
 - 编译 `CLAUDE.md` 等规范文档、从 commit diff 生成规则
 
 ## 开发

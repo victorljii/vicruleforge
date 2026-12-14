@@ -49,6 +49,7 @@ type Result struct {
 // Draft 是一条规则的创建进度，可以中断后继续。
 type Draft struct {
 	ID             string    `json:"id"`
+	Language       string    `json:"language,omitempty"`
 	Spec           string    `json:"spec"`
 	Severity       string    `json:"severity,omitempty"`
 	Cases          []Case    `json:"cases"`

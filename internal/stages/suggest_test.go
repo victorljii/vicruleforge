@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
+	"github.com/victorljii/vicruleforge/internal/lang/jvm"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/stages"
 )
@@ -42,6 +44,21 @@ func TestSuggest(t *testing.T) {
 	}
 	if sc.Requests[0].SchemaName != "suggest" {
 		t.Fatalf("schema = %q", sc.Requests[0].SchemaName)
+	}
+}
+
+func TestSuggestJava(t *testing.T) {
+	ag := astgreptest.Runner(t)
+	java := jvm.NewJava(func(id, src string) (string, error) { return ag.DumpCST(t.Context(), id, src) })
+	sc := llm.NewScripted().Add("suggest", `{"cases":[{"title":"打印","code":"System.out.println(x);"},{"title":"残缺","code":"class Demo {"}]}`)
+	got, warnings, err := stages.Suggest(t.Context(), &stages.Deps{LLM: sc, Lang: java},
+		stages.SuggestInput{Spec: "禁止打印", Expect: stages.ExpectInvalid, Count: 2})
+	if err != nil || len(got) != 1 || got[0].Code != "System.out.println(x);\n" || len(warnings) != 1 {
+		t.Fatalf("got %+v, warnings %v, err %v", got, warnings, err)
+	}
+	prompt := sc.Requests[0].Messages[0].Content
+	if !strings.Contains(prompt, "violating java") || strings.Contains(prompt, "package clause") {
+		t.Fatalf("Java 提示不应要求补 Go 的包声明：%s", prompt)
 	}
 }
 

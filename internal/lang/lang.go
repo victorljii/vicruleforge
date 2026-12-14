@@ -6,6 +6,9 @@ import (
 	"sort"
 )
 
+// DefaultID 是新建规则和读取旧版无语言草稿时的默认语言。
+const DefaultID = "go"
+
 type Language interface {
 	// ID 是 ast-grep 的语言标识，例如 "go"。
 	ID() string

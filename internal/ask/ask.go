@@ -10,8 +10,8 @@ type Complete int
 
 const (
 	CompleteNone Complete = iota
-	// CompleteGoFiles 在输入以 @ 开头时补全目录和 .go 文件。
-	CompleteGoFiles
+	// CompleteFiles 在输入以 @ 开头时补全目录和目标语言的源文件。
+	CompleteFiles
 	// CompleteDirs 补全目录，不要求输入以 @ 开头。
 	CompleteDirs
 )
@@ -24,6 +24,8 @@ type Text struct {
 	Default   string
 	Multiline bool
 	Complete  Complete
+	// Extensions 是 CompleteFiles 允许的扩展名，含点号。
+	Extensions []string
 	// Validate 返回错误时输入框保持打开并显示错误。
 	Validate func(string) error
 }
