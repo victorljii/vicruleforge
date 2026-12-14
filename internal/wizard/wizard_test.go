@@ -1,0 +1,447 @@
+package wizard_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/victorljii/vicruleforge/internal/ask"
+	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/lang/golang"
+	"github.com/victorljii/vicruleforge/internal/pipeline"
+	"github.com/victorljii/vicruleforge/internal/stages"
+	"github.com/victorljii/vicruleforge/internal/wizard"
+)
+
+// step 是一次提问的预期和回答：title 是提问标题应当包含的文字。
+type step struct {
+	title string
+	reply string
+	err   error
+}
+
+type fakeAsk struct {
+	t        *testing.T
+	script   []step
+	i        int
+	rejected []string
+}
+
+func (f *fakeAsk) next(title string) step {
+	f.t.Helper()
+	if f.i >= len(f.script) {
+		f.t.Fatalf("脚本已用完，意外的提问：%q", title)
+	}
+	s := f.script[f.i]
+	f.i++
+	if !strings.Contains(title, s.title) {
+		f.t.Fatalf("第 %d 个提问应当包含 %q，实际是 %q", f.i, s.title, title)
+	}
+	return s
+}
+
+func (f *fakeAsk) Text(spec ask.Text) (string, error) {
+	f.t.Helper()
+	for {
+		s := f.next(spec.Title)
+		if s.err != nil {
+			return "", s.err
+		}
+		if spec.Validate != nil {
+			if err := spec.Validate(s.reply); err != nil {
+				f.rejected = append(f.rejected, err.Error())
+				continue
+			}
+		}
+		return s.reply, nil
+	}
+}
+
+func (f *fakeAsk) Choose(title string, choices []ask.Choice) (string, error) {
+	f.t.Helper()
+	s := f.next(title)
+	if s.err != nil {
+		return "", s.err
+	}
+	for _, c := range choices {
+		if c.Key == s.reply {
+			return s.reply, nil
+		}
+	}
+	f.t.Fatalf("提问 %q 没有选项 %q", title, s.reply)
+	return "", nil
+}
+
+func (f *fakeAsk) done() {
+	f.t.Helper()
+	if f.i != len(f.script) {
+		f.t.Fatalf("脚本还剩 %d 步没有用到", len(f.script)-f.i)
+	}
+}
+
+type fakeGen struct {
+	outcomes []error
+	calls    []draft.Draft
+}
+
+func (g *fakeGen) generate(_ context.Context, d draft.Draft) (*draft.Result, error) {
+	i := len(g.calls)
+	g.calls = append(g.calls, d)
+	if i < len(g.outcomes) && g.outcomes[i] != nil {
+		return nil, g.outcomes[i]
+	}
+	return &draft.Result{RuleYAML: "id: " + d.ID + "\n", TestsYAML: "id: " + d.ID + "\nvalid: []\n"}, nil
+}
+
+type fakeSuggest struct {
+	batches [][]wizard.Suggestion
+	errs    []error
+	reqs    []wizard.SuggestRequest
+}
+
+func (s *fakeSuggest) suggest(_ context.Context, req wizard.SuggestRequest) ([]wizard.Suggestion, error) {
+	i := len(s.reqs)
+	req.Existing = append([]draft.Case(nil), req.Existing...)
+	s.reqs = append(s.reqs, req)
+	if i < len(s.errs) && s.errs[i] != nil {
+		return nil, s.errs[i]
+	}
+	if i < len(s.batches) {
+		return s.batches[i], nil
+	}
+	return nil, nil
+}
+
+type env struct {
+	w       *wizard.Wizard
+	ask     *fakeAsk
+	gen     *fakeGen
+	suggest *fakeSuggest
+	out     *bytes.Buffer
+	store   draft.Store
+	cwd     string
+}
+
+func newEnv(t *testing.T, script ...step) *env {
+	t.Helper()
+	cwd := t.TempDir()
+	bad := "package p\n\nimport \"fmt\"\n\nfunc f() {\n\tfmt.Println(1)\n}\n"
+	if err := os.WriteFile(filepath.Join(cwd, "bad.go"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := &env{
+		ask:     &fakeAsk{t: t, script: script},
+		gen:     &fakeGen{},
+		suggest: &fakeSuggest{},
+		out:     &bytes.Buffer{},
+		store:   draft.Store{Dir: t.TempDir()},
+		cwd:     cwd,
+	}
+	e.w = &wizard.Wizard{
+		Ask: e.ask, Store: e.store, Lang: golang.New(), Generate: e.gen.generate,
+		Suggest: e.suggest.suggest, Out: e.out, Cwd: cwd,
+	}
+	return e
+}
+
+func (e *env) run(t *testing.T, id string, seed wizard.Seed) error {
+	t.Helper()
+	err := e.w.Run(context.Background(), id, seed)
+	e.ask.done()
+	return err
+}
+
+func readFile(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestNewDraftFullFlow(t *testing.T) {
+	e := newEnv(t,
+		step{title: "要检查什么", reply: "禁止 fmt.Println"},
+		step{title: "第 1 条违规用例", reply: ""},
+		step{title: "第 1 条违规用例", reply: "@missing.go"},
+		step{title: "第 1 条违规用例", reply: "@bad.go#6"},
+		step{title: "第 2 条违规用例", reply: ""},
+		step{title: "第 1 条合规用例", reply: "log.Println(1)"},
+		step{title: "第 2 条合规用例", reply: ""},
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "已通过测试", reply: "save"},
+		step{title: "保存到哪个目录", reply: "out"},
+	)
+	if err := e.run(t, "no-fmt-println", wizard.Seed{Severity: "error"}); err != nil {
+		t.Fatalf("%v\n%s", err, e.out.String())
+	}
+	if len(e.ask.rejected) != 2 || !strings.Contains(e.ask.rejected[0], "至少需要一条") ||
+		!strings.Contains(e.ask.rejected[1], "不存在") {
+		t.Fatalf("rejected = %q", e.ask.rejected)
+	}
+	if len(e.gen.calls) != 1 {
+		t.Fatalf("应当生成一次，实际 %d 次", len(e.gen.calls))
+	}
+	d := e.gen.calls[0]
+	if d.Spec != "禁止 fmt.Println" || d.Severity != "error" || len(d.Cases) != 2 ||
+		d.Cases[0].Source != "bad.go#6" || d.Cases[0].Code != "\tfmt.Println(1)\n" ||
+		d.Cases[1].Source != draft.SourcePaste || d.Cases[1].Expect != draft.ExpectValid {
+		t.Fatalf("draft = %+v", d)
+	}
+	if got := readFile(t, filepath.Join(e.cwd, "out", "no-fmt-println.yml")); got != "id: no-fmt-println\n" {
+		t.Fatalf("rule = %q", got)
+	}
+	readFile(t, filepath.Join(e.cwd, "out", "no-fmt-println-test.yml"))
+	if e.store.Exists("no-fmt-println") {
+		t.Fatal("保存后应当删除草稿")
+	}
+	for _, want := range []string{"已添加违规用例 #1：bad.go#6，1 行", "out/no-fmt-println.yml", "ast-grep scan -r"} {
+		if !strings.Contains(e.out.String(), want) {
+			t.Errorf("输出缺少 %q：\n%s", want, e.out.String())
+		}
+	}
+}
+
+func saveDraft(t *testing.T, s draft.Store, d *draft.Draft) {
+	t.Helper()
+	if err := s.Save(d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readyDraft(id string) *draft.Draft {
+	return &draft.Draft{
+		ID: id, Spec: "禁止 fmt.Println", CasesConfirmed: true,
+		Cases: []draft.Case{{Expect: draft.ExpectInvalid, Source: draft.SourcePaste, Code: "fmt.Println(1)\n"}},
+	}
+}
+
+func TestResumeSkipsCompletedSteps(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "已通过测试", reply: "save"},
+		step{title: "保存到哪个目录", reply: ""},
+	)
+	saveDraft(t, e.store, readyDraft("r1"))
+	if err := e.run(t, "r1", wizard.Seed{Spec: "被忽略"}); err != nil {
+		t.Fatal(err)
+	}
+	if e.gen.calls[0].Spec != "禁止 fmt.Println" {
+		t.Fatalf("spec = %q", e.gen.calls[0].Spec)
+	}
+	if !strings.Contains(e.out.String(), "已忽略") {
+		t.Fatalf("应当提示命令行参数被忽略：\n%s", e.out.String())
+	}
+	readFile(t, filepath.Join(e.cwd, "r1.yml"))
+}
+
+func TestResumeAsksMissingGoodCases(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "第 1 条合规用例", reply: ""},
+		step{title: "下一步做什么", reply: "quit"},
+	)
+	d := readyDraft("r2")
+	d.CasesConfirmed = false
+	saveDraft(t, e.store, d)
+	if err := e.run(t, "r2", wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatalf("err = %v", err)
+	}
+	got, err := e.store.Load("r2")
+	if err != nil || !got.CasesConfirmed {
+		t.Fatalf("got = %+v, err = %v", got, err)
+	}
+}
+
+func TestRenameOnExistingDraft(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "rename"},
+		step{title: "新的规则名", reply: "Bad Name"},
+		step{title: "新的规则名", reply: "taken"},
+		step{title: "新的规则名", reply: "fresh"},
+		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
+	)
+	saveDraft(t, e.store, readyDraft("old"))
+	saveDraft(t, e.store, readyDraft("taken"))
+	err := e.run(t, "old", wizard.Seed{Spec: "新规范"})
+	if !errors.Is(err, wizard.ErrAborted) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(e.ask.rejected) != 2 {
+		t.Fatalf("rejected = %q", e.ask.rejected)
+	}
+	fresh, err := e.store.Load("fresh")
+	if err != nil || fresh.Spec != "新规范" {
+		t.Fatalf("fresh = %+v, err = %v", fresh, err)
+	}
+	old, err := e.store.Load("old")
+	if err != nil || old.Spec != "禁止 fmt.Println" {
+		t.Fatalf("旧草稿不应被改动：%+v, %v", old, err)
+	}
+	if !strings.Contains(e.out.String(), "vicruleforge new fresh") {
+		t.Fatalf("应当提示如何继续：\n%s", e.out.String())
+	}
+}
+
+func TestUnexpressibleThenEditSpec(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "怎么处理", reply: "spec"},
+		step{title: "要检查什么", reply: "禁止直接调用 fmt.Println"},
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "已通过测试", reply: "save"},
+		step{title: "保存到哪个目录", reply: ""},
+	)
+	e.gen.outcomes = []error{&stages.UnexpressibleError{Reason: "需要类型信息"}}
+	saveDraft(t, e.store, readyDraft("u1"))
+	if err := e.run(t, "u1", wizard.Seed{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.gen.calls) != 2 || e.gen.calls[1].Spec != "禁止直接调用 fmt.Println" {
+		t.Fatalf("calls = %+v", e.gen.calls)
+	}
+	if !strings.Contains(e.out.String(), "需要类型信息") {
+		t.Fatalf("应当显示分诊原因：\n%s", e.out.String())
+	}
+}
+
+func TestRepairExhaustedQuitKeepsDraft(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "怎么处理", reply: "quit"},
+	)
+	e.gen.outcomes = []error{&pipeline.RepairExhaustedError{Rounds: 3}}
+	saveDraft(t, e.store, readyDraft("x1"))
+	err := e.run(t, "x1", wizard.Seed{})
+	var re *pipeline.RepairExhaustedError
+	if !errors.As(err, &re) {
+		t.Fatalf("err = %v", err)
+	}
+	if !e.store.Exists("x1") {
+		t.Fatal("草稿应当保留")
+	}
+}
+
+func TestGenericErrorRetry(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "怎么处理", reply: "generate"},
+		step{title: "已通过测试", reply: "quit"},
+	)
+	e.gen.outcomes = []error{errors.New("网络错误")}
+	saveDraft(t, e.store, readyDraft("g1"))
+	if err := e.run(t, "g1", wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatalf("err = %v", err)
+	}
+	got, err := e.store.Load("g1")
+	if err != nil || got.Result == nil {
+		t.Fatalf("成功的结果应当缓存到草稿：%+v, %v", got, err)
+	}
+}
+
+func TestCancelKeepsFilledSpec(t *testing.T) {
+	e := newEnv(t,
+		step{title: "要检查什么", reply: "禁止 fmt.Println"},
+		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
+	)
+	err := e.run(t, "c1", wizard.Seed{})
+	if !errors.Is(err, wizard.ErrAborted) {
+		t.Fatalf("err = %v", err)
+	}
+	got, err := e.store.Load("c1")
+	if err != nil || got.Spec != "禁止 fmt.Println" {
+		t.Fatalf("got = %+v, err = %v", got, err)
+	}
+}
+
+func TestSaveAsksBeforeOverwrite(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "已通过测试", reply: "save"},
+		step{title: "保存到哪个目录", reply: ""},
+		step{title: "已存在", reply: "other"},
+		step{title: "保存到哪个目录", reply: ""},
+		step{title: "已存在", reply: "overwrite"},
+	)
+	d := readyDraft("o1")
+	d.Result = &draft.Result{RuleYAML: "new\n", TestsYAML: "new-test\n"}
+	saveDraft(t, e.store, d)
+	if err := os.WriteFile(filepath.Join(e.cwd, "o1.yml"), []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.run(t, "o1", wizard.Seed{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(e.cwd, "o1.yml")); got != "new\n" {
+		t.Fatalf("got %q", got)
+	}
+	if len(e.gen.calls) != 0 {
+		t.Fatal("有缓存结果时不应重新生成")
+	}
+}
+
+func TestRemoveCaseClearsResult(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "已通过测试", reply: "review"},
+		step{title: "下一步做什么", reply: "remove"},
+		step{title: "删除哪一条", reply: "0"},
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "第 1 条违规用例", reply: "fmt.Println(2)"},
+		step{title: "第 2 条违规用例", reply: ""},
+		step{title: "下一步做什么", reply: "quit"},
+	)
+	d := readyDraft("rm")
+	d.Result = &draft.Result{RuleYAML: "x\n", TestsYAML: "x\n"}
+	saveDraft(t, e.store, d)
+	if err := e.run(t, "rm", wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatalf("err = %v", err)
+	}
+	got, err := e.store.Load("rm")
+	if err != nil || got.Result != nil || len(got.Cases) != 1 || got.Cases[0].Code != "fmt.Println(2)\n" {
+		t.Fatalf("got = %+v, err = %v", got, err)
+	}
+}
+
+func TestCorruptDraftStartsOver(t *testing.T) {
+	e := newEnv(t, step{title: "要检查什么", err: ask.ErrCanceled})
+	p := e.store.Path("bad")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.run(t, "bad", wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(p + ".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(e.out.String(), "已损坏") {
+		t.Fatalf("应当提示草稿损坏：\n%s", e.out.String())
+	}
+}
+
+func TestSeedSkipsQuestions(t *testing.T) {
+	e := newEnv(t,
+		step{title: "第 1 条合规用例", reply: ""},
+		step{title: "下一步做什么", reply: "quit"},
+	)
+	seed := wizard.Seed{
+		Spec: "禁止 fmt.Println",
+		Bad:  []draft.Case{{Expect: draft.ExpectInvalid, Source: "bad.go", Code: "fmt.Println(1)\n"}},
+	}
+	if err := e.run(t, "s1", seed); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -58,7 +58,7 @@ vicruleforge new "for 循环体里禁止直接 defer，应抽成函数" \
 按以下优先级读取，前面的覆盖后面的：
 
 1. 命令行参数。
-2. 仓库根目录的 `.vicruleforge.yaml`（字段：`base_url`、`model`；API key 不写进这个文件）。
+2. 仓库根目录的 `.vicruleforge.yaml`（字段：`base_url`、`model`、`api_key`）。这个文件含密钥，必须放进 `.gitignore`。环境变量 `OPENAI_API_KEY` 仍可覆盖文件里的 `api_key`。
 3. 环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`VICRULEFORGE_MODEL`。
 
 ### 2.3 终端交互

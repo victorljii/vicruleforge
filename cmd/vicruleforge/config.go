@@ -1,8 +1,21 @@
 package main
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
 
 const defaultBaseURL = "https://api.openai.com/v1"
+
+const (
+	configFileName     = ".vicruleforge.yaml"
+	homeConfigFileName = "config.yaml"
+)
 
 type llmConfig struct {
 	BaseURL string
@@ -10,21 +23,66 @@ type llmConfig struct {
 	Model   string
 }
 
-// loadLLMConfig 读取模型配置；--model 参数优先于环境变量 VICRULEFORGE_MODEL。
-func loadLLMConfig(modelFlag string, getenv func(string) string) (llmConfig, error) {
-	c := llmConfig{BaseURL: getenv("OPENAI_BASE_URL"), APIKey: getenv("OPENAI_API_KEY")}
-	c.Model = modelFlag
+// fileConfig 是配置文件的内容。这个文件含密钥，不要提交到 git。
+type fileConfig struct {
+	BaseURL string `yaml:"base_url"`
+	Model   string `yaml:"model"`
+	APIKey  string `yaml:"api_key"`
+}
+
+// configFiles 按优先级返回配置文件：当前目录的 .vicruleforge.yaml，然后是数据目录的 config.yaml。
+func configFiles(cwd, dataDir string) []string {
+	return []string{filepath.Join(cwd, configFileName), filepath.Join(dataDir, homeConfigFileName)}
+}
+
+// loadLLMConfig 按优先级读取模型配置：命令行参数、环境变量、files 里靠前的配置文件。
+func loadLLMConfig(modelFlag string, files []string, getenv func(string) string) (llmConfig, error) {
+	var file fileConfig
+	for _, p := range files {
+		fc, err := readFileConfig(p)
+		if err != nil {
+			return llmConfig{}, err
+		}
+		file.BaseURL = firstNonEmpty(file.BaseURL, fc.BaseURL)
+		file.Model = firstNonEmpty(file.Model, fc.Model)
+		file.APIKey = firstNonEmpty(file.APIKey, fc.APIKey)
+	}
+	c := llmConfig{
+		BaseURL: firstNonEmpty(getenv("OPENAI_BASE_URL"), file.BaseURL),
+		APIKey:  firstNonEmpty(getenv("OPENAI_API_KEY"), file.APIKey),
+		Model:   firstNonEmpty(modelFlag, firstNonEmpty(getenv("VICRULEFORGE_MODEL"), file.Model)),
+	}
 	if c.BaseURL == "" {
 		c.BaseURL = defaultBaseURL
 	}
-	if c.Model == "" {
-		c.Model = getenv("VICRULEFORGE_MODEL")
-	}
+	where := strings.Join(files, " 或 ")
 	if c.APIKey == "" {
-		return c, errors.New("未设置环境变量 OPENAI_API_KEY")
+		return c, fmt.Errorf("未设置 API key：在 %s 里写 api_key，或设置环境变量 OPENAI_API_KEY", where)
 	}
 	if c.Model == "" {
-		return c, errors.New("未指定模型：用 --model 参数或环境变量 VICRULEFORGE_MODEL")
+		return c, fmt.Errorf("未指定模型：用 --model 参数、环境变量 VICRULEFORGE_MODEL，或在 %s 里写 model", where)
 	}
 	return c, nil
+}
+
+func readFileConfig(path string) (fileConfig, error) {
+	var c fileConfig
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, fmt.Errorf("读取 %s 失败：%w", path, err)
+	}
+	if err := yaml.Unmarshal(data, &c); err != nil {
+		return c, fmt.Errorf("%s 不是合法的配置：%w", path, err)
+	}
+	return c, nil
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

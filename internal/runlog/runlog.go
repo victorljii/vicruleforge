@@ -12,15 +12,15 @@ import (
 	"time"
 )
 
+// Log 是一次运行的记录目录，Record 按调用顺序编号。
 type Log struct {
 	dir string
 	mu  sync.Mutex
 	seq int
 }
 
-// Create 在 root/.vicruleforge/runs/ 下新建以时间命名的目录；重名时追加 -2、-3。
-func Create(root string, now time.Time) (*Log, error) {
-	base := filepath.Join(root, ".vicruleforge", "runs")
+// Create 在 base 下新建以时间命名的目录；重名时追加 -2、-3。
+func Create(base string, now time.Time) (*Log, error) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return nil, fmt.Errorf("创建运行记录目录失败：%w", err)
 	}
@@ -40,6 +40,7 @@ func Create(root string, now time.Time) (*Log, error) {
 	}
 }
 
+// Dir 返回记录目录；l 为 nil 时返回空字符串。
 func (l *Log) Dir() string {
 	if l == nil {
 		return ""

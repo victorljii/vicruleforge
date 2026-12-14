@@ -10,6 +10,7 @@ import (
 
 	"github.com/victorljii/vicruleforge/internal/pipeline"
 	"github.com/victorljii/vicruleforge/internal/stages"
+	"github.com/victorljii/vicruleforge/internal/wizard"
 )
 
 const (
@@ -17,6 +18,7 @@ const (
 	exitError           = 1
 	exitUnexpressible   = 2
 	exitRepairExhausted = 3
+	exitAborted         = 4
 )
 
 func main() {
@@ -29,7 +31,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	root := newRootCmd(stdout, stderr)
 	root.SetArgs(args)
 	if err := root.ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(stderr, "错误：", err)
+		if !errors.Is(err, wizard.ErrAborted) {
+			fmt.Fprintln(stderr, "错误：", err)
+		}
 		return exitCode(err)
 	}
 	return exitOK
@@ -43,6 +47,8 @@ func exitCode(err error) int {
 		return exitUnexpressible
 	case errors.As(err, &re):
 		return exitRepairExhausted
+	case errors.Is(err, wizard.ErrAborted):
+		return exitAborted
 	default:
 		return exitError
 	}

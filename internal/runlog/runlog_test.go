@@ -22,7 +22,7 @@ func TestCreateMakesUniqueDirs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(root, ".vicruleforge", "runs", "20261207-121500")
+	want := filepath.Join(root, "20261207-121500")
 	if a.Dir() != want || b.Dir() != want+"-2" {
 		t.Fatalf("a = %s, b = %s", a.Dir(), b.Dir())
 	}

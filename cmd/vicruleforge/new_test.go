@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,10 @@ import (
 
 	"github.com/victorljii/vicruleforge/internal/astgrep"
 	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
+	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/home"
+	"github.com/victorljii/vicruleforge/internal/lang/golang"
+	"github.com/victorljii/vicruleforge/internal/wizard"
 )
 
 var cannedByStage = map[string]string{
@@ -20,6 +25,35 @@ var cannedByStage = map[string]string{
 	"synthesize": `{"rule_body_yaml":"rule:\n  kind: defer_statement\n  inside:\n` +
 		`    kind: for_statement\n    stopBy:\n      kind: func_literal\n","rationale":"r",` +
 		`"extra_cases":[]}`,
+	"suggest": `{"cases":[{"title":"循环里","code":"for {\n\tdefer x()\n}"},{"title":"坏的","code":"func ( {"}]}`,
+}
+
+func TestForgeSuggestWritesRunLog(t *testing.T) {
+	srv := fakeModel(t)
+	defer srv.Close()
+	runs := t.TempDir()
+	var errb bytes.Buffer
+	f := &forge{
+		cfg: llmConfig{BaseURL: srv.URL, APIKey: "k", Model: "m"},
+		ag:  &astgrep.Runner{}, lang: golang.New(), runsDir: runs, stderr: &errb,
+	}
+	sugs, err := f.suggest(context.Background(), wizard.SuggestRequest{
+		Spec: "for 循环里禁止 defer", Expect: draft.ExpectInvalid,
+		Existing: []draft.Case{{Expect: draft.ExpectValid, Code: "x()\n"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sugs) != 1 || sugs[0].Title != "循环里" {
+		t.Fatalf("sugs = %+v", sugs)
+	}
+	if !strings.Contains(errb.String(), "坏的") {
+		t.Fatalf("应当提示丢弃的用例：%s", errb.String())
+	}
+	logs, _ := filepath.Glob(filepath.Join(runs, "*", "*-llm-suggest.json"))
+	if len(logs) != 1 {
+		t.Fatalf("运行记录里应当有一条 llm-suggest，实际 %v", logs)
+	}
 }
 
 func fakeModel(t *testing.T) *httptest.Server {
@@ -53,21 +87,22 @@ func TestNewEndToEnd(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", apiKey)
 	t.Setenv("OPENAI_BASE_URL", srv.URL)
 	t.Setenv("VICRULEFORGE_MODEL", "fake")
+	dataDir := t.TempDir()
+	t.Setenv(home.EnvHome, dataDir)
 
-	repo := t.TempDir()
-	bad := filepath.Join(repo, "bad.go")
+	bad := filepath.Join(t.TempDir(), "bad.go")
 	src := "package p\n\nfunc f(ps []string) {\n\tfor _, p := range ps {\n\t\tdefer use(p)\n\t}\n}\n"
 	if err := os.WriteFile(bad, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	var out, errb bytes.Buffer
-	code := run([]string{"new", "for 循环里禁止 defer", "--bad", bad, "--repo", repo}, &out, &errb)
+	code := run([]string{"new", "no-defer-in-loop", "--spec", "for 循环里禁止 defer", "--bad", bad}, &out, &errb)
 	if code != 0 {
 		t.Fatalf("退出码 = %d\nstderr:\n%s", code, errb.String())
 	}
 	wants := []string{
-		"# rules/no-defer-in-loop.yml", "func_literal", "# rule-tests/no-defer-in-loop-test.yml",
+		"# no-defer-in-loop.yml", "func_literal", "# no-defer-in-loop-test.yml",
 	}
 	for _, want := range wants {
 		if !strings.Contains(out.String(), want) {
@@ -77,7 +112,7 @@ func TestNewEndToEnd(t *testing.T) {
 	if !strings.Contains(errb.String(), "没有提供合规示例") {
 		t.Errorf("stderr 应当提示缺少合规示例：\n%s", errb.String())
 	}
-	runs, _ := filepath.Glob(filepath.Join(repo, ".vicruleforge", "runs", "*", "*-result.json"))
+	runs, _ := filepath.Glob(filepath.Join(dataDir, "runs", "*", "*-result.json"))
 	if len(runs) != 1 {
 		t.Fatalf("运行记录里应当有一个 result 文件，实际 %v", runs)
 	}
@@ -108,10 +143,37 @@ func TestNewEndToEnd(t *testing.T) {
 	}
 }
 
-func TestNewRequiresSpec(t *testing.T) {
+func TestNewRequiresRuleName(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"new"}, &out, &errb); code != 1 {
 		t.Fatalf("退出码 = %d", code)
+	}
+}
+
+func TestNewArgumentErrors(t *testing.T) {
+	old := stdinIsTerminal
+	stdinIsTerminal = func() bool { return false }
+	t.Cleanup(func() { stdinIsTerminal = old })
+	bad := filepath.Join(t.TempDir(), "bad.go")
+	if err := os.WriteFile(bad, []byte("package p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"new", "Bad Name"}, "规则名"},
+		{[]string{"new", "x", "--yes"}, "--yes 需要同时给出 --spec"},
+		{[]string{"new", "x", "--severity", "fatal"}, "--severity"},
+		{[]string{"new", "x"}, "交互向导"},
+		{[]string{"new", "x", "--spec", "禁止 X"}, "交互向导"},
+		{[]string{"new", "x", "--bad", bad}, "交互向导"},
+	}
+	for _, tt := range tests {
+		var out, errb bytes.Buffer
+		if code := run(tt.args, &out, &errb); code != 1 || !strings.Contains(errb.String(), tt.want) {
+			t.Errorf("%v: 退出码 = %d，stderr = %q，应当包含 %q", tt.args, code, errb.String(), tt.want)
+		}
 	}
 }
 

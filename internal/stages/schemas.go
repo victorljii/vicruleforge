@@ -36,6 +36,26 @@ const synthesizeSchema = `{
   }
 }`
 
+const suggestSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cases"],
+  "properties": {
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "code"],
+        "properties": {
+          "title": {"type": "string"},
+          "code": {"type": "string"}
+        }
+      }
+    }
+  }
+}`
+
 const repairSchema = `{
   "type": "object",
   "additionalProperties": false,

@@ -1,0 +1,28 @@
+Write {{.Count}} {{if .Invalid}}violating{{else}}compliant{{end}} {{.Lang}} code examples for this coding convention.
+A human will review them, and the accepted ones become test cases for an ast-grep rule.
+
+<convention>
+{{.Spec}}
+</convention>
+{{range .Existing}}
+{{if .Invalid}}Confirmed violating example:{{else}}Confirmed compliant example:{{end}}
+```{{$.Lang}}
+{{.Code}}```
+{{end}}
+{{if .Invalid}}Every example must clearly violate the convention. Cover syntactic shapes of the violation that the
+confirmed examples do not show, such as different nesting, argument forms or statement positions.
+{{else}}Every example must comply with the convention. Prefer near misses: code that looks similar to a violation
+but is allowed, so the rule can be checked for false positives.
+{{end}}{{if .Hint}}
+Additional request from the user: {{.Hint}}
+{{end}}
+Rules:
+- Do not repeat a confirmed example.
+- Keep each example to a few lines. A bare statement or a function is fine; the package clause is optional.
+- The code must be valid {{.Lang}} once a package clause and an enclosing function are added if needed.
+- Rely only on syntax; do not depend on type information or other files.
+
+Return JSON with:
+- cases: an array of {{.Count}} objects, each with
+  - title: a short phrase, written in the same language as the convention, naming the form this example covers
+  - code: the example code

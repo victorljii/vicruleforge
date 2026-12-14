@@ -2,50 +2,61 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep"
+	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/home"
 	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/pipeline"
+	"github.com/victorljii/vicruleforge/internal/rule"
 	"github.com/victorljii/vicruleforge/internal/runlog"
 	"github.com/victorljii/vicruleforge/internal/stages"
+	"github.com/victorljii/vicruleforge/internal/tui"
+	"github.com/victorljii/vicruleforge/internal/wizard"
 )
 
+// stdinIsTerminal 在测试里被替换，决定缺信息时能否进入交互向导。
+var stdinIsTerminal = func() bool { return tui.IsTerminal(os.Stdin) }
+
 type newOptions struct {
+	spec      string
 	bad       []string
 	good      []string
-	id        string
+	yes       bool
 	severity  string
 	model     string
-	repo      string
 	maxRepair int
 }
 
 func newNewCmd(stdout, stderr io.Writer) *cobra.Command {
 	var o newOptions
 	cmd := &cobra.Command{
-		Use:   "new <规范>",
-		Short: "根据一条自然语言规范生成 ast-grep 规则",
+		Use:   "new <规则名>",
+		Short: "新建或继续一条规则：缺少的信息会在终端里逐步询问",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runNew(cmd.Context(), args[0], o, stdout, stderr)
 		},
 	}
 	f := cmd.Flags()
+	f.StringVar(&o.spec, "spec", "", "规范：这条规则要检查什么")
 	f.StringArrayVar(&o.bad, "bad", nil, "违规示例文件，可多次指定")
 	f.StringArrayVar(&o.good, "good", nil, "合规示例文件，可多次指定")
-	f.StringVar(&o.id, "id", "", "规则 ID，默认由模型给出")
+	f.BoolVar(&o.yes, "yes", false, "不进入交互向导，直接用 --spec 和已有示例生成")
 	f.StringVar(&o.severity, "severity", "", "error / warning / info / hint，默认由模型给出")
 	f.IntVar(&o.maxRepair, "max-repair", 3, "修复阶段的最大轮数")
 	f.StringVar(&o.model, "model", "", "模型名，默认读环境变量 VICRULEFORGE_MODEL")
-	f.StringVar(&o.repo, "repo", ".", "目标仓库目录，运行记录写在其下的 .vicruleforge/runs/")
 	return cmd
 }
 
@@ -56,10 +67,15 @@ type llmRecord struct {
 	DurationMS int64        `json:"duration_ms"`
 }
 
-func runNew(ctx context.Context, spec string, o newOptions, stdout, stderr io.Writer) error {
-	cfg, err := loadLLMConfig(o.model, os.Getenv)
-	if err != nil {
-		return err
+func runNew(ctx context.Context, id string, o newOptions, stdout, stderr io.Writer) error {
+	if !rule.ValidID(id) {
+		return fmt.Errorf("规则名 %q 只能包含小写字母、数字和连字符，且以字母或数字开头", id)
+	}
+	if o.severity != "" && !rule.ValidSeverity(o.severity) {
+		return fmt.Errorf("--severity %q 必须是 error、warning、info、hint 之一", o.severity)
+	}
+	if o.yes && strings.TrimSpace(o.spec) == "" {
+		return errors.New("--yes 需要同时给出 --spec")
 	}
 	bad, err := readFiles(o.bad)
 	if err != nil {
@@ -69,16 +85,27 @@ func runNew(ctx context.Context, spec string, o newOptions, stdout, stderr io.Wr
 	if err != nil {
 		return err
 	}
+	interactive := strings.TrimSpace(o.spec) == "" || (len(bad) == 0 && !o.yes)
+	if interactive && !stdinIsTerminal() {
+		return errors.New("缺少 --spec 或 --bad：在终端里运行会进入交互向导；" +
+			"非交互运行请给出 --spec 和至少一个 --bad，或者加 --yes")
+	}
+	dataDir, err := home.Dir(os.Getenv)
+	if err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	cfg, err := loadLLMConfig(o.model, configFiles(cwd, dataDir), os.Getenv)
+	if err != nil {
+		return err
+	}
 	ag, err := astgrep.Find()
 	if err != nil {
 		return err
 	}
-	log, err := runlog.Create(o.repo, time.Now())
-	if err != nil {
-		return err
-	}
-	record := func(kind string, v any) { warnRunLogWrite(stderr, log, kind, v) }
-	ag.OnExec = func(e astgrep.Exec) { record("astgrep", e) }
 	if _, err := ag.CheckVersion(ctx); err != nil {
 		return err
 	}
@@ -86,7 +113,78 @@ func runNew(ctx context.Context, spec string, o newOptions, stdout, stderr io.Wr
 	if err != nil {
 		return err
 	}
-	client := llm.Observe(llm.NewOpenAI(cfg.BaseURL, cfg.APIKey, cfg.Model),
+	f := &forge{cfg: cfg, ag: ag, lang: l, runsDir: filepath.Join(dataDir, "runs"), stderr: stderr}
+
+	if !interactive {
+		return runOnce(ctx, f, pipeline.Input{
+			Spec: o.spec, Bad: codes(bad), Good: codes(good),
+			Overrides: stages.Overrides{RuleID: id, Severity: o.severity},
+			MaxRepair: o.maxRepair,
+		}, stdout, stderr)
+	}
+	w := &wizard.Wizard{
+		Ask:   tui.Terminal{In: os.Stdin, Out: stderr, Base: cwd},
+		Store: draft.Store{Dir: filepath.Join(dataDir, "drafts")},
+		Lang:  l,
+		Generate: func(ctx context.Context, d draft.Draft) (*draft.Result, error) {
+			res, err := f.run(ctx, pipeline.Input{
+				Spec: d.Spec, Bad: d.Codes(draft.ExpectInvalid), Good: d.Codes(draft.ExpectValid),
+				Overrides: stages.Overrides{RuleID: d.ID, Severity: d.Severity},
+				MaxRepair: o.maxRepair,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return &draft.Result{RuleYAML: res.RuleYAML, TestsYAML: res.TestsYAML}, nil
+		},
+		Suggest: f.suggest,
+		Out:     stderr,
+		Cwd:     cwd,
+	}
+	return w.Run(ctx, id, wizard.Seed{
+		Spec:     strings.TrimSpace(o.spec),
+		Severity: o.severity,
+		Bad:      seedCases(cwd, draft.ExpectInvalid, bad),
+		Good:     seedCases(cwd, draft.ExpectValid, good),
+	})
+}
+
+func runOnce(ctx context.Context, f *forge, in pipeline.Input, stdout, stderr io.Writer) error {
+	if len(in.Bad) == 0 {
+		fmt.Fprintln(stderr, "警告：没有提供违规示例（--bad），规则只能靠模型生成的用例验证，可信度更低。")
+	}
+	if len(in.Good) == 0 {
+		fmt.Fprintln(stderr, "提示：没有提供合规示例（--good），无法检查规则会不会误报你关心的写法。")
+	}
+	res, err := f.run(ctx, in)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(stdout, "# %s.yml\n%s\n", res.RuleID, res.RuleYAML); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "# %s-test.yml\n%s", res.RuleID, res.TestsYAML)
+	return err
+}
+
+// forge 跑一次流水线，每次运行单独写一份运行记录。
+type forge struct {
+	cfg     llmConfig
+	ag      *astgrep.Runner
+	lang    lang.Language
+	runsDir string
+	stderr  io.Writer
+}
+
+// start 新建一份运行记录，返回把调用都记进去的模型客户端。
+func (f *forge) start() (*runlog.Log, llm.Client, error) {
+	log, err := runlog.Create(f.runsDir, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	record := func(kind string, v any) { warnRunLogWrite(f.stderr, log, kind, v) }
+	f.ag.OnExec = func(e astgrep.Exec) { record("astgrep", e) }
+	client := llm.Observe(llm.NewOpenAI(f.cfg.BaseURL, f.cfg.APIKey, f.cfg.Model),
 		func(req llm.Request, resp llm.Response, err error, d time.Duration) {
 			r := llmRecord{Request: req, Response: resp, DurationMS: d.Milliseconds()}
 			if err != nil {
@@ -94,35 +192,55 @@ func runNew(ctx context.Context, spec string, o newOptions, stdout, stderr io.Wr
 			}
 			record("llm-"+req.Stage, r)
 		})
+	return log, client, nil
+}
 
-	fmt.Fprintf(stderr, "运行记录：%s\n", log.Dir())
-	if len(bad) == 0 {
-		fmt.Fprintln(stderr, "警告：没有提供违规示例（--bad），规则只能靠模型生成的用例验证，可信度更低。")
+const suggestBatch = 4
+
+func (f *forge) suggest(ctx context.Context, req wizard.SuggestRequest) ([]wizard.Suggestion, error) {
+	_, client, err := f.start()
+	if err != nil {
+		return nil, err
 	}
-	if len(good) == 0 {
-		fmt.Fprintln(stderr, "提示：没有提供合规示例（--good），无法检查规则会不会误报你关心的写法。")
+	var existing []stages.Example
+	for _, c := range req.Existing {
+		existing = append(existing, stages.Example{Expect: stages.Expect(c.Expect), Code: c.Code})
 	}
-	p := &pipeline.Pipeline{
-		Deps:     &stages.Deps{LLM: client, AstGrep: ag, Lang: l},
-		Log:      log,
-		Progress: stderr,
-	}
-	res, err := p.Run(ctx, pipeline.Input{
-		Spec: spec, Bad: bad, Good: good,
-		Overrides: stages.Overrides{RuleID: o.id, Severity: o.severity},
-		MaxRepair: o.maxRepair,
+	sugs, warnings, err := stages.Suggest(ctx, &stages.Deps{LLM: client, Lang: f.lang}, stages.SuggestInput{
+		Spec: req.Spec, Expect: stages.Expect(req.Expect), Existing: existing, Hint: req.Hint, Count: suggestBatch,
 	})
 	if err != nil {
-		return err
+		return nil, err
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(f.stderr, "提示：", w)
+	}
+	out := make([]wizard.Suggestion, 0, len(sugs))
+	for _, s := range sugs {
+		out = append(out, wizard.Suggestion{Title: s.Title, Code: s.Code})
+	}
+	return out, nil
+}
+
+func (f *forge) run(ctx context.Context, in pipeline.Input) (*pipeline.Result, error) {
+	log, client, err := f.start()
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(f.stderr, "运行记录：%s\n", log.Dir())
+	p := &pipeline.Pipeline{
+		Deps:     &stages.Deps{LLM: client, AstGrep: f.ag, Lang: f.lang},
+		Log:      log,
+		Progress: f.stderr,
+	}
+	res, err := p.Run(ctx, in)
+	if err != nil {
+		return nil, err
 	}
 	for _, w := range res.Warnings {
-		fmt.Fprintln(stderr, "警告：", w)
+		fmt.Fprintln(f.stderr, "警告：", w)
 	}
-	if _, err := fmt.Fprintf(stdout, "# rules/%s.yml\n%s\n", res.RuleID, res.RuleYAML); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "# rule-tests/%s-test.yml\n%s", res.RuleID, res.TestsYAML)
-	return err
+	return res, nil
 }
 
 func warnRunLogWrite(stderr io.Writer, log *runlog.Log, kind string, v any) {
@@ -131,14 +249,41 @@ func warnRunLogWrite(stderr io.Writer, log *runlog.Log, kind string, v any) {
 	}
 }
 
-func readFiles(paths []string) ([]string, error) {
-	var out []string
+type sourceFile struct {
+	path string
+	code string
+}
+
+func readFiles(paths []string) ([]sourceFile, error) {
+	var out []sourceFile
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return nil, fmt.Errorf("读取示例文件失败：%w", err)
 		}
-		out = append(out, string(b))
+		out = append(out, sourceFile{path: p, code: string(b)})
 	}
 	return out, nil
+}
+
+func codes(files []sourceFile) []string {
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		out = append(out, f.code)
+	}
+	return out
+}
+
+func seedCases(cwd, expect string, files []sourceFile) []draft.Case {
+	var out []draft.Case
+	for _, f := range files {
+		source := f.path
+		if abs, err := filepath.Abs(f.path); err == nil {
+			if rel, err := filepath.Rel(cwd, abs); err == nil && !strings.HasPrefix(rel, "..") {
+				source = rel
+			}
+		}
+		out = append(out, draft.Case{Expect: expect, Source: filepath.ToSlash(source), Code: f.code})
+	}
+	return out
 }

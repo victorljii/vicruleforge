@@ -1,4 +1,8 @@
 /.vicruleforge/
+/.vicruleforge.yaml
+/.idea/
+/.codecc/
+/bin/
 /dist/
 /vicruleforge
 /vicruleforge.exe

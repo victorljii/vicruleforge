@@ -1,0 +1,156 @@
+// Package draft 持久化交互式创建中的规则草稿，中途退出后可以接着编辑。
+package draft
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+const (
+	ExpectInvalid = "invalid"
+	ExpectValid   = "valid"
+	// SourcePaste 标记直接粘贴的用例。
+	SourcePaste = "paste"
+	// SourceAI 标记由 AI 生成、经用户审阅保留的用例。
+	SourceAI = "ai"
+)
+
+var ErrNotFound = errors.New("草稿不存在")
+
+// CorruptError 表示草稿文件存在但内容无法使用。
+type CorruptError struct {
+	Path string
+	Err  error
+}
+
+func (e *CorruptError) Error() string {
+	return fmt.Sprintf("草稿文件 %s 已损坏：%v", e.Path, e.Err)
+}
+
+func (e *CorruptError) Unwrap() error { return e.Err }
+
+// Case 保存录入时的代码内容；Source 只用于展示来源。
+type Case struct {
+	Expect string `json:"expect"`
+	Source string `json:"source"`
+	Code   string `json:"code"`
+}
+
+// Result 是已经通过测试的规则文件和测试文件。
+type Result struct {
+	RuleYAML  string `json:"rule_yaml"`
+	TestsYAML string `json:"tests_yaml"`
+}
+
+// Draft 是一条规则的创建进度，可以中断后继续。
+type Draft struct {
+	ID             string    `json:"id"`
+	Spec           string    `json:"spec"`
+	Severity       string    `json:"severity,omitempty"`
+	Cases          []Case    `json:"cases"`
+	CasesConfirmed bool      `json:"cases_confirmed"`
+	Result         *Result   `json:"result,omitempty"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// Codes 返回期望为 expect 的用例代码。
+func (d *Draft) Codes(expect string) []string {
+	var out []string
+	for _, c := range d.Cases {
+		if c.Expect == expect {
+			out = append(out, c.Code)
+		}
+	}
+	return out
+}
+
+// Count 返回期望为 expect 的用例数。
+func (d *Draft) Count(expect string) int {
+	return len(d.Codes(expect))
+}
+
+// Store 把每个草稿存成 Dir/<id>/draft.json。
+type Store struct {
+	Dir string
+}
+
+// Path 返回该规则名对应的草稿文件路径。
+func (s Store) Path(id string) string {
+	return filepath.Join(s.Dir, id, "draft.json")
+}
+
+// Exists 报告该规则名是否已有草稿。
+func (s Store) Exists(id string) bool {
+	_, err := os.Stat(s.Path(id))
+	return err == nil
+}
+
+// Load 读取草稿；文件损坏时返回 *CorruptError。
+func (s Store) Load(id string) (*Draft, error) {
+	p := s.Path(id)
+	data, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取草稿失败：%w", err)
+	}
+	var d Draft
+	if err := json.Unmarshal(data, &d); err != nil {
+		return nil, &CorruptError{Path: p, Err: err}
+	}
+	if d.ID != id {
+		return nil, &CorruptError{Path: p, Err: fmt.Errorf("记录的规则名 %q 与目录不一致", d.ID)}
+	}
+	return &d, nil
+}
+
+// Save 先写临时文件再改名，中途中断不会留下写了一半的草稿。
+func (s Store) Save(d *Draft) error {
+	p := s.Path(d.ID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return fmt.Errorf("创建草稿目录失败：%w", err)
+	}
+	d.UpdatedAt = time.Now()
+	data, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), "draft-*.tmp")
+	if err != nil {
+		return fmt.Errorf("保存草稿失败：%w", err)
+	}
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		os.Remove(tmp.Name())
+		return fmt.Errorf("保存草稿失败：%w", err)
+	}
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		os.Remove(tmp.Name())
+		return fmt.Errorf("保存草稿失败：%w", err)
+	}
+	return nil
+}
+
+// Delete 删除该规则名的整个草稿目录。
+func (s Store) Delete(id string) error {
+	if err := os.RemoveAll(filepath.Dir(s.Path(id))); err != nil {
+		return fmt.Errorf("删除草稿失败：%w", err)
+	}
+	return nil
+}
+
+// Quarantine 把损坏的草稿改名为 draft.json.bak，返回新路径。
+func (s Store) Quarantine(id string) (string, error) {
+	p := s.Path(id)
+	bak := p + ".bak"
+	if err := os.Rename(p, bak); err != nil {
+		return "", fmt.Errorf("隔离损坏的草稿失败：%w", err)
+	}
+	return bak, nil
+}

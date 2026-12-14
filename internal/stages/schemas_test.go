@@ -10,6 +10,7 @@ func TestSchemasAreValidJSON(t *testing.T) {
 		"triage":     triageSchema,
 		"synthesize": synthesizeSchema,
 		"repair":     repairSchema,
+		"suggest":    suggestSchema,
 	}
 	for name, s := range schemas {
 		if !json.Valid([]byte(s)) {
