@@ -28,6 +28,10 @@ func Repair(ctx context.Context, d *Deps, s *Session) error {
 			return err
 		}
 		v := viewOf(c)
+		// 只为提示中的 Markdown 结束标记补换行，不修改冻结的源码。
+		if !strings.HasSuffix(v.Code, "\n") {
+			v.Code += "\n"
+		}
 		v.Hits = f.Hits
 		failing = append(failing, v)
 	}

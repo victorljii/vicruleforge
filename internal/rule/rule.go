@@ -60,6 +60,22 @@ func Assemble(meta Meta, body string) (string, error) {
 		return "", append(problems, "规则主体必须是一个 YAML 映射")
 	}
 	m := doc.Content[0]
+	if problems = append(problems, bodyProblems(m)...); len(problems) > 0 {
+		return "", problems
+	}
+	out := &yaml.Node{Kind: yaml.MappingNode}
+	for _, kv := range [][2]string{
+		{"id", meta.ID}, {"language", meta.Language},
+		{"severity", meta.Severity}, {"message", meta.Message},
+	} {
+		out.Content = append(out.Content, str(kv[0]), str(kv[1]))
+	}
+	out.Content = append(out.Content, m.Content...)
+	return encode(out)
+}
+
+func bodyProblems(m *yaml.Node) Problems {
+	var problems Problems
 	hasRule := false
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		k, v := m.Content[i].Value, m.Content[i+1]
@@ -78,18 +94,7 @@ func Assemble(meta Meta, body string) (string, error) {
 	if !hasRule {
 		problems = append(problems, "缺少 rule")
 	}
-	if len(problems) > 0 {
-		return "", problems
-	}
-	out := &yaml.Node{Kind: yaml.MappingNode}
-	for _, kv := range [][2]string{
-		{"id", meta.ID}, {"language", meta.Language},
-		{"severity", meta.Severity}, {"message", meta.Message},
-	} {
-		out.Content = append(out.Content, str(kv[0]), str(kv[1]))
-	}
-	out.Content = append(out.Content, m.Content...)
-	return encode(out)
+	return problems
 }
 
 func str(s string) *yaml.Node {

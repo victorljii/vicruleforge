@@ -46,7 +46,18 @@ type Pipeline struct {
 	Progress io.Writer
 }
 
-func (p *Pipeline) Run(ctx context.Context, in Input) (res *Result, err error) {
+// Run 根据规范和用例生成新规则并验证结果。
+func (p *Pipeline) Run(ctx context.Context, in Input) (*Result, error) {
+	return p.run(ctx, in, nil)
+}
+
+// Refine 用完整规范和全部新旧用例验证原规则，仅在失败时修复规则主体。
+// MaxRepair 为 0 时只做本地验证，不需要模型。结果中的 Triage 为零值。
+func (p *Pipeline) Refine(ctx context.Context, in Input, originalYAML string) (*Result, error) {
+	return p.run(ctx, in, &originalYAML)
+}
+
+func (p *Pipeline) run(ctx context.Context, in Input, original *string) (res *Result, err error) {
 	defer func() {
 		if err != nil {
 			p.record("error", map[string]string{"error": err.Error()})
@@ -61,26 +72,63 @@ func (p *Pipeline) Run(ctx context.Context, in Input) (res *Result, err error) {
 	s := &stages.Session{Spec: in.Spec, WorkDir: work}
 	p.record("input", in)
 
-	if err := stages.Prepare(p.Deps, s, in.Bad, in.Good); err != nil {
-		return nil, err
+	if original == nil {
+		if err := stages.Prepare(p.Deps, s, in.Bad, in.Good); err != nil {
+			return nil, err
+		}
+		err = p.generate(ctx, s, in.Overrides)
+	} else {
+		if err := p.loadOriginal(s, *original, in.Overrides); err != nil {
+			return nil, err
+		}
+		err = stages.PrepareFrozen(p.Deps, s, in.Bad, in.Good)
 	}
-	p.say("分诊中…")
-	err = stages.Triage(ctx, p.Deps, s, in.Overrides)
-	p.record("triage", s.Triage)
 	if err != nil {
 		return nil, err
+	}
+	return p.verifyAndRepair(ctx, s, in.MaxRepair)
+}
+
+func (p *Pipeline) loadOriginal(s *stages.Session, original string, overrides stages.Overrides) error {
+	meta, body, err := rule.Split(original)
+	if err != nil {
+		return err
+	}
+	if overrides.RuleID != "" && overrides.RuleID != meta.ID {
+		return fmt.Errorf("指定的规则 ID %q 与原规则 ID %q 不匹配", overrides.RuleID, meta.ID)
+	}
+	if lang := p.Deps.Lang.ID(); lang != meta.Language {
+		return fmt.Errorf("当前语言 %q 与原规则语言 %q 不匹配", lang, meta.Language)
+	}
+	if overrides.Severity != "" {
+		if !rule.ValidSeverity(overrides.Severity) {
+			return fmt.Errorf("severity %q 不合法", overrides.Severity)
+		}
+		meta.Severity = overrides.Severity
+	}
+	s.Meta, s.RuleBody = meta, body
+	return nil
+}
+
+func (p *Pipeline) generate(ctx context.Context, s *stages.Session, overrides stages.Overrides) error {
+	p.say("分诊中…")
+	err := stages.Triage(ctx, p.Deps, s, overrides)
+	p.record("triage", s.Triage)
+	if err != nil {
+		return err
 	}
 	p.say("分诊结论：%s。%s", verdictLabel[s.Triage.Verdict], s.Triage.Reason)
 	for _, l := range s.Triage.Limitations {
 		p.say("  局限：%s", l)
 	}
 	if err := stages.Inspect(ctx, p.Deps, s); err != nil {
-		return nil, err
+		return err
 	}
 	p.say("生成规则 %s…", s.Meta.ID)
-	if err := stages.Synthesize(ctx, p.Deps, s); err != nil {
-		return nil, err
-	}
+	return stages.Synthesize(ctx, p.Deps, s)
+}
+
+func (p *Pipeline) verifyAndRepair(ctx context.Context, s *stages.Session, maxRepair int) (*Result, error) {
 	p.record("cases", s.Cases)
 	if len(s.Codes(stages.ExpectInvalid)) == 0 {
 		return nil, errors.New("没有可用的违规用例：请用 --bad 提供至少一个违规示例")
@@ -96,7 +144,7 @@ func (p *Pipeline) Run(ctx context.Context, in Input) (res *Result, err error) {
 			break
 		}
 		p.say("校验未通过：%s", summarize(a))
-		if round >= in.MaxRepair {
+		if round >= maxRepair {
 			return nil, &RepairExhaustedError{Rounds: round, Last: *a}
 		}
 		p.say("第 %d 轮修复…", round+1)
@@ -113,7 +161,7 @@ func (p *Pipeline) Run(ctx context.Context, in Input) (res *Result, err error) {
 	if err != nil {
 		return nil, err
 	}
-	res = &Result{
+	res := &Result{
 		RuleID:    s.Meta.ID,
 		RuleYAML:  s.LastAttempt().RuleYAML,
 		TestsYAML: tests,
