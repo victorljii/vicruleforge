@@ -151,6 +151,9 @@ func (w *Wizard) removeCase(d *draft.Draft) error {
 	counts := map[string]int{}
 	for i, c := range d.Cases {
 		counts[c.Expect]++
+		if d.Revision != nil && i < d.Revision.LockedCases {
+			continue
+		}
 		source := c.Source
 		if source == draft.SourcePaste || source == draft.SourceAI {
 			source = sourceLabel(source) + " " + firstLine(c.Code, 40)
@@ -166,7 +169,8 @@ func (w *Wizard) removeCase(d *draft.Draft) error {
 		return err
 	}
 	var i int
-	if _, err := fmt.Sscan(key, &i); err != nil || i < 0 || i >= len(d.Cases) {
+	if _, err := fmt.Sscan(key, &i); err != nil || i < 0 || i >= len(d.Cases) ||
+		(d.Revision != nil && i < d.Revision.LockedCases) {
 		return fmt.Errorf("无效的选择 %q", key)
 	}
 	d.Cases = append(d.Cases[:i], d.Cases[i+1:]...)

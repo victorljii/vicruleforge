@@ -18,6 +18,7 @@ type Suggestion struct {
 
 // SuggestRequest 是一次生成请求。Existing 用来避开已经确认的写法。
 type SuggestRequest struct {
+	ID     string
 	Spec   string
 	Expect string
 	// Existing 是草稿里全部已确认的用例，AI 应当覆盖它们没有出现的写法。
@@ -35,7 +36,9 @@ func (w *Wizard) suggestCases(ctx context.Context, d *draft.Draft, expect string
 	hint := ""
 	for {
 		w.printf("正在让 AI 生成%s用例…\n", label)
-		sugs, err := w.Suggest(ctx, w.language, SuggestRequest{Spec: d.Spec, Expect: expect, Existing: d.Cases, Hint: hint})
+		sugs, err := w.Suggest(ctx, w.language, SuggestRequest{
+			ID: d.ID, Spec: d.Spec, Expect: expect, Existing: d.Cases, Hint: hint,
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return ask.ErrCanceled

@@ -38,7 +38,7 @@ func TestForgeSuggestWritesRunLog(t *testing.T) {
 		ag:  &astgrep.Runner{}, runsDir: runs, stderr: &errb,
 	}
 	sugs, err := f.suggest(context.Background(), golang.New(), wizard.SuggestRequest{
-		Spec: "for 循环里禁止 defer", Expect: draft.ExpectInvalid,
+		ID: "example", Spec: "for 循环里禁止 defer", Expect: draft.ExpectInvalid,
 		Existing: []draft.Case{{Expect: draft.ExpectValid, Code: "x()\n"}},
 	})
 	if err != nil {
@@ -50,7 +50,7 @@ func TestForgeSuggestWritesRunLog(t *testing.T) {
 	if !strings.Contains(errb.String(), "坏的") {
 		t.Fatalf("应当提示丢弃的用例：%s", errb.String())
 	}
-	logs, _ := filepath.Glob(filepath.Join(runs, "*", "*-llm-suggest.json"))
+	logs, _ := filepath.Glob(filepath.Join(runs, "example", "*-suggest", "*-llm-suggest.json"))
 	if len(logs) != 1 {
 		t.Fatalf("运行记录里应当有一条 llm-suggest，实际 %v", logs)
 	}
@@ -140,7 +140,9 @@ func TestNewEndToEnd(t *testing.T) {
 	}
 
 	var out, errb bytes.Buffer
-	code := run([]string{"new", "no-defer-in-loop", "--spec", "for 循环里禁止 defer", "--bad", bad}, &out, &errb)
+	extra := t.TempDir()
+	args := []string{"new", "no-defer-in-loop", "--spec", "for 循环里禁止 defer", "--bad", bad, "--output", extra}
+	code := run(args, &out, &errb)
 	if code != 0 {
 		t.Fatalf("退出码 = %d\nstderr:\n%s", code, errb.String())
 	}
@@ -155,7 +157,18 @@ func TestNewEndToEnd(t *testing.T) {
 	if !strings.Contains(errb.String(), "没有提供合规示例") {
 		t.Errorf("stderr 应当提示缺少合规示例：\n%s", errb.String())
 	}
-	runs, _ := filepath.Glob(filepath.Join(dataDir, "runs", "*", "*-result.json"))
+	for _, name := range []string{"rule.yml", "test.yml", "spec.md"} {
+		mainFile := filepath.Join(dataDir, "bundles", "no-defer-in-loop", name)
+		a, err := os.ReadFile(mainFile)
+		if err != nil || len(a) == 0 {
+			t.Fatalf("主副本 %s: %v", name, err)
+		}
+		b, err := os.ReadFile(filepath.Join(extra, "no-defer-in-loop", name))
+		if err != nil || !bytes.Equal(a, b) || (name == "spec.md" && strings.TrimSpace(string(a)) != args[3]) {
+			t.Fatalf("额外副本或规范不一致 %s: %v", name, err)
+		}
+	}
+	runs, _ := filepath.Glob(filepath.Join(dataDir, "runs", "no-defer-in-loop", "*-new", "*-result.json"))
 	if len(runs) != 1 {
 		t.Fatalf("运行记录里应当有一个 result 文件，实际 %v", runs)
 	}
@@ -183,6 +196,13 @@ func TestNewEndToEnd(t *testing.T) {
 		if strings.Contains(string(b), apiKey) {
 			t.Errorf("运行记录 %s 不应包含 API 密钥", e.Name())
 		}
+	}
+	errb.Reset()
+	if run(append(args, "--yes"), &out, &errb) != exitError || !strings.Contains(errb.String(), "--overwrite") {
+		t.Fatalf("--yes 不能授权覆盖已有包：%s", &errb)
+	}
+	if run(append(args, "--overwrite"), &out, &errb) != exitOK {
+		t.Fatalf("显式授权更新：%s", &errb)
 	}
 }
 

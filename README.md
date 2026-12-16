@@ -2,7 +2,7 @@
 
 把一条自然语言写的代码约定，编译成一条**经过测试**的 [ast-grep](https://ast-grep.github.io/) 规则。
 
-模型只参与生成规则这一步。产物是普通的 `ast-grep` 规则文件，在 CI 或 pre-commit 里运行时不需要任何模型。
+模型用于生成、补充用例和修复规则。运行产出的 `ast-grep` 规则不需要模型。
 
 支持 Go、Java 和 Kotlin。每条规则针对一种语言，默认 Go。
 
@@ -16,7 +16,7 @@
 4. **校验**：每条用例单独扫描，判定漏报（该命中没命中）和误报（不该命中却命中）。
 5. **修复**：校验失败时把具体报错回传给模型改规则，用例冻结，模型不能通过改用例来让测试通过。最多修复 `--max-repair` 轮。
 
-通过后得到两个文件：规则文件和 `ast-grep` 测试文件。
+验证通过后保存一个独立规则包：`rule.yml` 是规则，`test.yml` 保存正反例，`spec.md` 保留原始规范。复制整个目录即可在另一台机器上继续迭代，不需要带上草稿和日志。
 
 ## 安装
 
@@ -49,7 +49,7 @@ vicruleforge new no-println --lang kotlin
 2. **违规用例，至少一条。** 每次输入一条：要么引用文件，要么直接粘贴一段代码，或者输入 `?ai` 让 AI 生成。留空回车进入下一步。
 3. **合规用例，可以不给。** 录入方式同上。
 4. **生成。** 跑上面的流水线，进度逐行打印。失败时可以修改规范或用例后重新生成。
-5. **保存。** 选择目录（留空表示当前目录），写入 `<规则名>.yml` 和 `<规则名>-test.yml`。
+5. **保存。** 选择「保存规则包」，写入数据目录的 `bundles/<规则名>/`；再选择是否额外保存到当前目录或其他目录。也可以在保存前选择「基于当前规则继续改进」。
 
 引用文件的写法：
 
@@ -64,13 +64,52 @@ vicruleforge new no-println --lang kotlin
 
 不想自己写用例时，在用例输入框里输入 `?ai` 回车，或者在复核菜单里选「让 AI 生成违规用例」「让 AI 生成合规用例」。AI 会参考规范和已有用例，一次生成 4 条没覆盖到的写法；生成合规用例时，会优先写看起来像违规、其实合规的边界例子。每条都会展示代码，由你选择保留、修改后保留或丢弃。一批审完可以再要一批，并附一句要求，比如「多来几个嵌套在 if 里的」。保留下来的用例和手写的一样，是生成规则时的标准答案，所以要认真看：AI 写错的用例会把规则带偏。
 
-每完成一步，草稿都会保存。中途按 Ctrl+C 退出后，运行 `vicruleforge new <规则名>` 会沿用草稿的语言（旧版草稿按 Go 处理）。如果指定了与草稿不同的 `--lang`，可以换个名字新建，原草稿保留。
-
 可以直接粘贴多行代码。支持括号粘贴的终端会把整段内容作为一次输入；不支持的终端（包括 Windows 控制台）里，紧跟在其他按键前后到达的回车会当成换行，不会提前提交。
+
+### 管理和迭代规则包
+
+```powershell
+vicruleforge info
+vicruleforge list
+vicruleforge show no-db-in-loop
+vicruleforge refine no-db-in-loop
+vicruleforge refine .\other-project\no-db-in-loop
+vicruleforge delete no-db-in-loop
+```
+
+`info` 显示实际目录、全局配置路径及规则和草稿数量。`list` 和 `show` 查看主规则包；`delete` 默认取消，确认后只删除指定主包，不删除独立副本、草稿和运行记录。脚本可用 `delete <规则名> --yes`。这些管理命令不依赖模型和 ast-grep。
+
+`refine` 接受规则名或规则包目录。裸规则名指向主包，外部目录请写绝对路径或带 `.\` 的相对路径。**只更新打开的那一份**，主包和额外副本不自动同步。覆盖或删除前，目标必须是只有三个约定文件的完整规则包。
+
+1. 反馈漏报时添加违规用例，反馈误报时添加合规用例。可以向 `spec.md` 追加要求，原始规范不会被替换。
+2. 选择「验证并改进当前规则」，先用现有规则验证全部新旧用例。有失败才让模型增量修复；已有用例受保护，不会被模型删除。只补充文字、没有失败用例时不会触发规则重写。
+3. 通过后可查看三个文件的差异、继续修改或保存。保存前中断可用同一 `refine` 命令恢复；若源包发生变化，则停止覆盖。每个规则名同时只保留一份草稿。
+
+非交互示例（`--yes` 表示确认验证通过后更新指定包）：
+
+```powershell
+vicruleforge refine no-db-in-loop --bad missed.java --good allowed.java --spec "也检查增强 for" --yes
+vicruleforge refine no-db-in-loop --severity error --max-repair 0 --yes
+```
+
+`refine --max-repair 0` 禁用模型修复和 AI 建议，只在本地验证；失败时原包保持不变。旧版散装 YAML 文件不会自动导入。需要继续迭代时，把规则和配套用例**复制**为同一独立目录中的 `rule.yml`、`test.yml`，补上原始规范 `spec.md`，再运行 `refine <目录>`。
+
+### 管理草稿
+
+向导每完成一步都会保存草稿。中途按 Ctrl+C 退出后，运行 `vicruleforge new <规则名>` 可以继续原稿，沿用原来的语言（旧版草稿按 Go 处理），也可以换名新建或覆盖原稿。
+
+```powershell
+vicruleforge draft list
+vicruleforge draft delete no-db-in-loop
+```
+
+`draft list` 按最近更新时间列出规则名、语言、违规和合规用例数以及继续命令（`new` 或 `refine`），损坏的草稿标记为「已损坏」。`draft delete` 默认询问确认，直接回车或按 Ctrl+C 会保留草稿。脚本中需要加 `--yes` 跳过确认。两个命令都只操作本地草稿，不需要模型配置或 ast-grep，也不会删除已保存的规则包。
+
+例如，误建了同名 Go 草稿时，运行 `vicruleforge new no-db-in-loop --lang java`，选择「覆盖已有草稿，重新开始」并确认。**提交新规范前按 Ctrl+C 仍会保留原稿**；提交后，旧规范、用例和生成结果会被替换。若进入向导时已传入非空 `--spec`，确认覆盖后立即替换。覆盖时按新建处理，未指定 `--lang` 时使用 Go。非交互生成不会改动草稿。
 
 ### 非交互运行
 
-给出 `--spec` 和至少一个 `--bad`（或者加 `--yes`），就不进入向导，直接生成并把两个文件的内容打印到 stdout，适合脚本和 CI：
+给出 `--spec` 和至少一个 `--bad`（或者加 `--yes`），就不进入向导，直接保存主规则包，并继续把两个 YAML 文件的内容打印到 stdout。保存路径和进度写到 stderr。
 
 ```powershell
 vicruleforge new no-defer-in-loop --spec "for 循环体里禁止直接 defer，应抽成函数" `
@@ -79,7 +118,7 @@ vicruleforge new no-println --lang kotlin --spec "禁止调用 println" `
   --bad Bad.kt --good Good.kt
 ```
 
-缺少信息又不在终端里运行时（比如在管道里），命令会报错说明缺什么，不会卡在提问上。
+`new` 和 `refine` 都支持 `-o <目录>` / `--output <目录>`，在该目录下额外保存一份 `<规则名>/`。额外保存失败会报错，已经保存的主包不回滚。非交互 `new` 遇到同名包会拒绝覆盖，只有显式指定 `--overwrite` 才允许替换主包和额外副本；`new --yes` 不授权覆盖。缺少信息又不在终端里运行时，命令会报错，不会卡在提问上。
 
 参数：
 
@@ -98,13 +137,26 @@ vicruleforge new no-println --lang kotlin --spec "禁止调用 println" `
 
 ### 数据目录
 
-草稿、运行记录和全局配置都放在数据目录里，与在哪个目录执行命令无关：
+运行 `vicruleforge info` 确认实际位置。显式设置 `VICRULEFORGE_HOME` 时优先使用该目录。便携安装默认使用可执行文件所在目录（例如本地构建的 `bin/`），不是运行命令时的工作目录。
+
+```text
+<数据目录>/
+  config.yaml                         可选全局配置
+  bundles/<规则名>/
+    rule.yml
+    test.yml
+    spec.md
+  drafts/<规则名>/draft.json           未完成的创建或迭代
+  runs/<规则名>/<时间戳>-<操作>/        分阶段的 JSON 记录
+```
+
+如果安装目录不可写或位于已识别的系统、共享或 Go 安装路径，回退到用户配置目录：
 
 - Windows：`%AppData%\vicruleforge\`
 - Linux：`~/.config/vicruleforge/`
 - macOS：`~/Library/Application Support/vicruleforge/`
 
-设置环境变量 `VICRULEFORGE_HOME` 可以改到别处。
+升级时不会自动复制、移动或删除旧数据。便携目录没有 `config.yaml` 时会尝试继续读取旧用户目录的配置。若要继续使用旧草稿和日志，可把 `VICRULEFORGE_HOME` 指向旧目录，例如 PowerShell 中运行 `$env:VICRULEFORGE_HOME = "$env:APPDATA\vicruleforge"`，再用 `info` 确认。此设置同时切换所有数据目录。
 
 ### 配置
 
@@ -147,7 +199,7 @@ make run ID=no-defer-in-loop SPEC="for 循环体里禁止直接 defer，应抽�
 
 | 退出码 | 含义 |
 | :--- | :--- |
-| 0 | 规则通过测试，已保存（向导）或已打印到 stdout（非交互） |
+| 0 | 命令成功（生成或迭代时规则已验证并保存） |
 | 1 | 配置错误、环境问题或内部错误 |
 | 2 | 分诊判定这条规范不能写成 AST 规则 |
 | 3 | 修复轮数用完仍未通过测试 |
@@ -155,48 +207,22 @@ make run ID=no-defer-in-loop SPEC="for 循环体里禁止直接 defer，应抽�
 
 ## 产物怎么用
 
-VicRuleForge 只负责产出规则，不关心规则用在哪个项目。直接用规则文件扫描：
+VicRuleForge 不管理目标项目的目录和配置。使用规则包里的 `rule.yml` 即可直接扫描，例如在数据目录下运行：
 
 ```bash
-ast-grep scan -r no-defer-in-loop.yml ./你的代码目录
+ast-grep scan -r bundles/no-defer-in-loop/rule.yml ./你的代码目录
 ```
-
-也可以把两个文件放进项目里，比如：
-
-```text
-rules/<id>.yml
-rule-tests/<id>-test.yml
-```
-
-再在项目根目录的 `sgconfig.yml` 里加上：
-
-```yaml
-ruleDirs:
-  - rules
-testConfigs:
-  - testDir: rule-tests
-```
-
-之后不装 VicRuleForge 也能用：
-
-```bash
-ast-grep test --skip-snapshot-tests
-ast-grep scan
-```
-
-测试文件里只有正反例，没有诊断快照，所以 `ast-grep test` 要加 `--skip-snapshot-tests`；想锁定报错位置，先运行一次 `ast-grep test --update-all` 生成快照。
 
 ## 运行记录
 
-每次生成在数据目录的 `runs/<时间戳>/` 里保存完整记录：各阶段的输入输出、每次模型调用的 prompt 和响应、每次 `ast-grep` 调用的命令和输出。
+每次生成、迭代或请求 AI 建议，分别在 `runs/<规则名>/<时间戳>-new/`、`-refine/` 或 `-suggest/` 下记录阶段输入输出、模型请求与响应、ast-grep 调用等信息。同秒重名追加 `-2`、`-3`，不覆盖已有记录。
 
 ## 数据会发到哪里
 
-你提供的规范、示例代码，以及模型生成的用例，都会发送给你配置的模型服务（`base_url`，默认 OpenAI）。API key 只用于请求头，模型报错里如果回显了它会被替换掉，不会写进运行记录。运行记录保存在本地，Linux 和 macOS 上只有你自己能读；Windows 上它继承数据目录的访问权限，默认在你的用户目录下。草稿里保存着你录入的代码片段，也放在同一个数据目录里。
+规范、规则、示例代码和失败用例可能发送给配置的模型服务（`base_url`，默认 OpenAI）。API key 只用于请求头。运行记录和草稿包含代码，Windows 上继承数据目录的访问权限。请使用个人可写的目录，不要把整个安装目录提交或分享；分享规则包前也应检查 `test.yml` 和 `spec.md`。
 
 ## 目前还没有的
 
-- 合并项目的 `sgconfig.yml`
 - 在真实仓库上回测，展示命中样本并让你确认或反馈
 - 生成 `fix` 自动修复
 - 编译 `CLAUDE.md` 等规范文档、从 commit diff 生成规则

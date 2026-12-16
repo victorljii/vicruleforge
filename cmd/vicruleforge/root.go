@@ -18,6 +18,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.AddCommand(newNewCmd(stdout, stderr))
+	root.AddCommand(newNewCmd(stdout, stderr), newRefineCmd(), newDraftCmd(stdout, stderr))
+	addBundleCommands(root)
 	return root
 }

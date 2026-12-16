@@ -100,7 +100,14 @@ func (g *fakeGen) generate(_ context.Context, l lang.Language, d draft.Draft) (*
 	if i < len(g.outcomes) && g.outcomes[i] != nil {
 		return nil, g.outcomes[i]
 	}
-	return &draft.Result{RuleYAML: "id: " + d.ID + "\n", TestsYAML: "id: " + d.ID + "\nvalid: []\n"}, nil
+	return sampleResult(d.ID, "new"), nil
+}
+
+func sampleResult(id, message string) *draft.Result {
+	return &draft.Result{
+		RuleYAML:  "id: " + id + "\nlanguage: go\nseverity: warning\nmessage: " + message + "\nrule:\n  pattern: x()\n",
+		TestsYAML: "id: " + id + "\nvalid: []\ninvalid: ['package p; func f(){ x() }']\n",
+	}
 }
 
 type fakeSuggest struct {
@@ -151,7 +158,7 @@ func newEnv(t *testing.T, script ...step) *env {
 	}
 	e.w = &wizard.Wizard{
 		Ask: e.ask, Store: e.store, Languages: lang.NewRegistry(golang.New()), Generate: e.gen.generate,
-		Suggest: e.suggest.suggest, Out: e.out, Cwd: cwd,
+		Suggest: e.suggest.suggest, Out: e.out, Cwd: cwd, BundlesDir: filepath.Join(cwd, "bundles"),
 	}
 	return e
 }
@@ -183,6 +190,7 @@ func TestNewDraftFullFlow(t *testing.T) {
 		step{title: "第 2 条合规用例", reply: ""},
 		step{title: "下一步做什么", reply: "generate"},
 		step{title: "已通过测试", reply: "save"},
+		step{title: "额外保存", reply: "other"},
 		step{title: "保存到哪个目录", reply: "out"},
 	)
 	if err := e.run(t, "no-fmt-println", wizard.Seed{Severity: "error"}); err != nil {
@@ -201,14 +209,17 @@ func TestNewDraftFullFlow(t *testing.T) {
 		d.Cases[1].Source != draft.SourcePaste || d.Cases[1].Expect != draft.ExpectValid {
 		t.Fatalf("draft = %+v", d)
 	}
-	if got := readFile(t, filepath.Join(e.cwd, "out", "no-fmt-println.yml")); got != "id: no-fmt-println\n" {
-		t.Fatalf("rule = %q", got)
+	for _, name := range []string{"rule.yml", "test.yml", "spec.md"} {
+		a := readFile(t, filepath.Join(e.cwd, "bundles", "no-fmt-println", name))
+		b := readFile(t, filepath.Join(e.cwd, "out", "no-fmt-println", name))
+		if a != b || name == "spec.md" && strings.TrimSpace(a) != d.Spec {
+			t.Fatalf("两份规则包或规范内容不一致：%s", name)
+		}
 	}
-	readFile(t, filepath.Join(e.cwd, "out", "no-fmt-println-test.yml"))
 	if e.store.Exists("no-fmt-println") {
 		t.Fatal("保存后应当删除草稿")
 	}
-	for _, want := range []string{"已添加违规用例 #1：bad.go#6，1 行", "out/no-fmt-println.yml", "ast-grep scan -r"} {
+	for _, want := range []string{"已添加违规用例 #1：bad.go#6，1 行", "已保存规则包", "额外副本"} {
 		if !strings.Contains(e.out.String(), want) {
 			t.Errorf("输出缺少 %q：\n%s", want, e.out.String())
 		}
@@ -234,7 +245,7 @@ func TestResumeSkipsCompletedSteps(t *testing.T) {
 		step{title: "怎么处理这份草稿", reply: "continue"},
 		step{title: "下一步做什么", reply: "generate"},
 		step{title: "已通过测试", reply: "save"},
-		step{title: "保存到哪个目录", reply: ""},
+		step{title: "额外保存", reply: "none"},
 	)
 	saveDraft(t, e.store, readyDraft("r1"))
 	if err := e.run(t, "r1", wizard.Seed{Spec: "被忽略"}); err != nil {
@@ -246,7 +257,7 @@ func TestResumeSkipsCompletedSteps(t *testing.T) {
 	if !strings.Contains(e.out.String(), "已忽略") {
 		t.Fatalf("应当提示命令行参数被忽略：\n%s", e.out.String())
 	}
-	readFile(t, filepath.Join(e.cwd, "r1.yml"))
+	readFile(t, filepath.Join(e.cwd, "bundles", "r1", "rule.yml"))
 }
 
 func TestResumeKotlinDraft(t *testing.T) {
@@ -328,6 +339,76 @@ func TestLanguageConflictKeepsOldDraft(t *testing.T) {
 	}
 }
 
+func TestOverwriteDraftCanceledKeepsOriginal(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		steps []step
+	}{
+		{"返回菜单", []step{
+			{title: "确认覆盖", reply: "cancel"},
+			{title: "怎么处理这份草稿", reply: "cancel"},
+		}},
+		{"中止确认", []step{{title: "确认覆盖", err: ask.ErrCanceled}}},
+		{"未提交新规范", []step{
+			{title: "确认覆盖", reply: "overwrite"},
+			{title: "要检查什么", reply: "  "},
+			{title: "要检查什么", err: ask.ErrCanceled},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, append([]step{{title: "怎么处理这份草稿", reply: "overwrite"}}, tt.steps...)...)
+			e.w.Languages = lang.NewRegistry(golang.New(), jvm.NewJava(nil))
+			saveDraft(t, e.store, readyDraft("dao"))
+			before := readFile(t, e.store.Path("dao"))
+			if err := e.run(t, "dao", wizard.Seed{Language: "java"}); !errors.Is(err, wizard.ErrAborted) {
+				t.Fatal(err)
+			}
+			if readFile(t, e.store.Path("dao")) != before {
+				t.Fatal("提交新规范前不应改动原稿")
+			}
+		})
+	}
+}
+
+func TestOverwriteDraftAfterSpec(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "overwrite"},
+		step{title: "确认覆盖", reply: "overwrite"},
+		step{title: "要检查什么", reply: "禁止循环调用 DAO"},
+		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
+	)
+	e.w.Languages = lang.NewRegistry(golang.New(), jvm.NewJava(nil))
+	d := readyDraft("dao")
+	d.Severity, d.Result = "warning", &draft.Result{RuleYAML: "old"}
+	saveDraft(t, e.store, d)
+	if err := e.run(t, d.ID, wizard.Seed{Language: "java"}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	got, err := e.store.Load(d.ID)
+	if err != nil || got.Language != "java" || got.Spec != "禁止循环调用 DAO" || got.Severity != "" ||
+		len(got.Cases) != 0 || got.CasesConfirmed || got.Result != nil {
+		t.Fatalf("应为全新的 Java 草稿：%+v, %v", got, err)
+	}
+}
+
+func TestOverwriteDraftUsesSeed(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "overwrite"},
+		step{title: "确认覆盖", reply: "overwrite"},
+		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
+	)
+	saveDraft(t, e.store, readyDraft("same"))
+	seed := wizard.Seed{Spec: "新规范", Severity: "error", Good: []draft.Case{{Expect: draft.ExpectValid, Code: "ok()"}}}
+	if err := e.run(t, "same", seed); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	got, err := e.store.Load("same")
+	if err != nil || got.Language != "go" || got.Spec != seed.Spec || got.Severity != seed.Severity ||
+		len(got.Cases) != 1 || got.Cases[0] != seed.Good[0] || got.CasesConfirmed {
+		t.Fatalf("应只使用本次参数：%+v, %v", got, err)
+	}
+}
+
 func TestResumeAsksMissingGoodCases(t *testing.T) {
 	e := newEnv(t,
 		step{title: "怎么处理这份草稿", reply: "continue"},
@@ -384,7 +465,7 @@ func TestUnexpressibleThenEditSpec(t *testing.T) {
 		step{title: "要检查什么", reply: "禁止直接调用 fmt.Println"},
 		step{title: "下一步做什么", reply: "generate"},
 		step{title: "已通过测试", reply: "save"},
-		step{title: "保存到哪个目录", reply: ""},
+		step{title: "额外保存", reply: "none"},
 	)
 	e.gen.outcomes = []error{&stages.UnexpressibleError{Reason: "需要类型信息"}}
 	saveDraft(t, e.store, readyDraft("u1"))
@@ -454,25 +535,48 @@ func TestSaveAsksBeforeOverwrite(t *testing.T) {
 	e := newEnv(t,
 		step{title: "怎么处理这份草稿", reply: "continue"},
 		step{title: "已通过测试", reply: "save"},
-		step{title: "保存到哪个目录", reply: ""},
-		step{title: "已存在", reply: "other"},
-		step{title: "保存到哪个目录", reply: ""},
 		step{title: "已存在", reply: "overwrite"},
+		step{title: "额外保存", reply: "none"},
 	)
 	d := readyDraft("o1")
-	d.Result = &draft.Result{RuleYAML: "new\n", TestsYAML: "new-test\n"}
+	d.Result = sampleResult(d.ID, "new")
 	saveDraft(t, e.store, d)
-	if err := os.WriteFile(filepath.Join(e.cwd, "o1.yml"), []byte("old\n"), 0o644); err != nil {
+	dir := filepath.Join(e.cwd, "bundles", d.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
+	}
+	old := sampleResult(d.ID, "old")
+	for name, text := range map[string]string{"rule.yml": old.RuleYAML, "test.yml": old.TestsYAML, "spec.md": "old"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := e.run(t, "o1", wizard.Seed{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, filepath.Join(e.cwd, "o1.yml")); got != "new\n" {
+	if got := readFile(t, filepath.Join(dir, "rule.yml")); got != d.Result.RuleYAML {
 		t.Fatalf("got %q", got)
 	}
 	if len(e.gen.calls) != 0 {
 		t.Fatal("有缓存结果时不应重新生成")
+	}
+}
+
+func TestExtraCopyFailurePreservesPrimary(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "已通过测试", reply: "save"},
+		step{title: "额外保存", reply: "other"},
+		step{title: "保存到哪个目录", reply: "bad.go"},
+	)
+	d := readyDraft("example")
+	d.Result = sampleResult(d.ID, "ok")
+	saveDraft(t, e.store, d)
+	if err := e.run(t, d.ID, wizard.Seed{}); err == nil || !strings.Contains(err.Error(), "额外副本") {
+		t.Fatalf("应区分额外副本保存失败：%v", err)
+	}
+	if readFile(t, filepath.Join(e.w.BundlesDir, d.ID, "rule.yml")) != d.Result.RuleYAML || e.store.Exists(d.ID) {
+		t.Fatal("主规则包应已保存，草稿应已清理")
 	}
 }
 
