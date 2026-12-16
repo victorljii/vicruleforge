@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
+
+	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
 const (
@@ -46,6 +49,15 @@ type Result struct {
 	TestsYAML string `json:"tests_yaml"`
 }
 
+// Revision 保存迭代的来源和最近一次通过验证的规则。尚未首次保存的规则没有来源目录。
+type Revision struct {
+	Dir         string `json:"dir,omitempty"`
+	Primary     bool   `json:"primary,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	RuleYAML    string `json:"rule_yaml"`
+	LockedCases int    `json:"locked_cases"`
+}
+
 // Draft 是一条规则的创建进度，可以中断后继续。
 type Draft struct {
 	ID             string    `json:"id"`
@@ -55,6 +67,7 @@ type Draft struct {
 	Cases          []Case    `json:"cases"`
 	CasesConfirmed bool      `json:"cases_confirmed"`
 	Result         *Result   `json:"result,omitempty"`
+	Revision       *Revision `json:"revision,omitempty"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
@@ -88,6 +101,53 @@ func (s Store) Path(id string) string {
 func (s Store) Exists(id string) bool {
 	_, err := os.Stat(s.Path(id))
 	return err == nil
+}
+
+// Entry 仅保留列表需要的摘要，不在内存里累积所有草稿的代码和生成结果。
+type Entry struct {
+	ID, Language   string
+	Invalid, Valid int
+	UpdatedAt      time.Time
+	Corrupt        bool
+	Refining       bool
+}
+
+// List 按更新时间倒序列出草稿，同一时间保留 ReadDir 的规则名顺序。
+func (s Store) List() ([]Entry, error) {
+	dirs, err := os.ReadDir(s.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取草稿目录失败：%w", err)
+	}
+	var entries []Entry
+	for _, dir := range dirs {
+		id := dir.Name()
+		if !dir.IsDir() || !rule.ValidID(id) {
+			continue
+		}
+		d, err := s.Load(id)
+		var corrupt *CorruptError
+		switch {
+		case errors.Is(err, ErrNotFound):
+			continue
+		case errors.As(err, &corrupt):
+			entries = append(entries, Entry{ID: id, Corrupt: true})
+		case err != nil:
+			return nil, err
+		default:
+			entries = append(entries, Entry{
+				ID: id, Language: d.Language, UpdatedAt: d.UpdatedAt,
+				Invalid: d.Count(ExpectInvalid), Valid: d.Count(ExpectValid),
+				Refining: d.Revision != nil && d.Revision.Dir != "",
+			})
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b Entry) int {
+		return b.UpdatedAt.Compare(a.UpdatedAt)
+	})
+	return entries, nil
 }
 
 // Load 读取草稿；文件损坏时返回 *CorruptError。
@@ -138,11 +198,27 @@ func (s Store) Save(d *Draft) error {
 	return nil
 }
 
-// Delete 删除该规则名的整个草稿目录。
+// Delete 只删除当前草稿，保留隔离的备份及其他文件。
 func (s Store) Delete(id string) error {
-	if err := os.RemoveAll(filepath.Dir(s.Path(id))); err != nil {
+	if !rule.ValidID(id) {
+		return fmt.Errorf("无效的规则名 %q", id)
+	}
+	root, err := os.OpenRoot(s.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("打开草稿目录失败：%w", err)
+	}
+	defer root.Close()
+	err = root.Remove(filepath.Join(id, "draft.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrNotFound
+	}
+	if err != nil {
 		return fmt.Errorf("删除草稿失败：%w", err)
 	}
+	_ = root.Remove(id) // 仅尝试清理空目录。
 	return nil
 }
 

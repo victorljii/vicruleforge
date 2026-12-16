@@ -98,6 +98,27 @@ func TestDelete(t *testing.T) {
 	}
 }
 
+func TestDeletePreservesBackup(t *testing.T) {
+	s := draft.Store{Dir: t.TempDir()}
+	d := sample()
+	if err := s.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	bak := s.Path(d.ID) + ".bak"
+	if err := os.WriteFile(bak, []byte("backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(bak); err != nil || string(b) != "backup" || s.Exists(d.ID) {
+		t.Fatalf("只应删除 draft.json：%q, %v", b, err)
+	}
+	if err := s.Delete(d.ID); !errors.Is(err, draft.ErrNotFound) {
+		t.Fatalf("重复删除应提示草稿不存在：%v", err)
+	}
+}
+
 func TestCodes(t *testing.T) {
 	d := sample()
 	if got := d.Codes(draft.ExpectInvalid); len(got) != 1 || got[0] != "fmt.Println(1)\n" {

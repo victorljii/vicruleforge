@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
 // Log 是一次运行的记录目录，Record 按调用顺序编号。
@@ -21,10 +23,21 @@ type Log struct {
 
 // Create 在 base 下新建以时间命名的目录；重名时追加 -2、-3。
 func Create(base string, now time.Time) (*Log, error) {
+	return create(base, now.Format("20060102-150405"))
+}
+
+// CreateFor 将同一规则的生成、用例建议和迭代记录分组。
+func CreateFor(base, id, action string, now time.Time) (*Log, error) {
+	if !rule.ValidID(id) || !rule.ValidID(action) {
+		return nil, fmt.Errorf("无效的运行记录名称：%q / %q", id, action)
+	}
+	return create(filepath.Join(base, id), now.Format("20060102-150405")+"-"+action)
+}
+
+func create(base, name string) (*Log, error) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return nil, fmt.Errorf("创建运行记录目录失败：%w", err)
 	}
-	name := now.Format("20060102-150405")
 	for i := 1; ; i++ {
 		dir := filepath.Join(base, name)
 		if i > 1 {
