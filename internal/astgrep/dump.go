@@ -2,9 +2,10 @@ package astgrep
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // DumpAST 返回 code 的语法树，只含具名节点。
@@ -20,7 +21,7 @@ func (r *Runner) DumpCST(ctx context.Context, langID, code string) (string, erro
 func (r *Runner) dumpTree(ctx context.Context, langID, code, format string) (string, error) {
 	empty, err := os.MkdirTemp("", "vicruleforge-empty-*")
 	if err != nil {
-		return "", fmt.Errorf("创建临时目录失败：%w", err)
+		return "", i18n.Wrap(err, "astgrep.create_temp_dir")
 	}
 	defer os.RemoveAll(empty)
 	args := []string{"run", "--lang", langID, "--debug-query=" + format, "--color", "never"}
@@ -33,7 +34,7 @@ func (r *Runner) dumpTree(ctx context.Context, langID, code, format string) (str
 	tree, ok := ExtractDebugTree(e.Stderr)
 	// 多个顶层节点时 ast-grep 打印完树会以 8 退出，单个节点且无命中时以 1 退出。
 	if !ok || (e.ExitCode != 0 && e.ExitCode != 1 && e.ExitCode != 8) {
-		return "", &ToolError{Op: "导出语法树", Exec: e}
+		return "", &ToolError{Op: opDump, Exec: e}
 	}
 	return tree, nil
 }

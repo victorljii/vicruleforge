@@ -1,9 +1,9 @@
 package bundle
 
 import (
-	"fmt"
-
 	"gopkg.in/yaml.v3"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // MergeTests 只追加验证结果中新增的部分。校验时可能给原片段补了包名、类或函数，
@@ -18,7 +18,7 @@ func (b Bundle) MergeTests(verified string) (string, error) {
 		return "", err
 	}
 	if before.ID != after.ID || len(after.Valid) < len(before.Valid) || len(after.Invalid) < len(before.Invalid) {
-		return "", fmt.Errorf("迭代不能更名或减少历史用例")
+		return "", i18n.NewError("bundle.invalid_revision")
 	}
 	if len(after.Valid) == len(before.Valid) && len(after.Invalid) == len(before.Invalid) {
 		return b.TestsYAML, nil
@@ -50,7 +50,7 @@ func (b Bundle) MergeTests(verified string) (string, error) {
 			root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: group.key}, seq)
 		}
 		if seq.Kind != yaml.SequenceNode {
-			return "", fmt.Errorf("test.yml 的 %s 不是可追加的用例列表", group.key)
+			return "", i18n.NewError("bundle.invalid_case_list", i18n.Data{"Group": group.key})
 		}
 		seq.Style = 0
 		for _, code := range group.added {

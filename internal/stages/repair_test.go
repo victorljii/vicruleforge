@@ -57,6 +57,44 @@ func TestRepairIncludesProblems(t *testing.T) {
 	}
 }
 
+func TestRepairKeepsLastTestedFailuresAcrossRejectedRules(t *testing.T) {
+	const out = `{"rule_body_yaml":"rule:\n  kind: go_statement\n","rationale":"r"}`
+	sc := llm.NewScripted().Add("repair", out, out)
+	ag := &fakeAstGrep{tree: "FAILURE-AST\n"}
+	d := &stages.Deps{LLM: sc, Lang: golang.New(), AstGrep: ag}
+	s := newSession(t, "rule:\n  has: {}\n  has: {}\n")
+	s.Cases[0].Code = "func missed() {}"
+	s.Cases[1].Code = "func allowed() {}"
+	s.Attempts = []stages.Attempt{
+		{Problems: []string{"obsolete error"}},
+		{Failures: []stages.Failure{{Case: "user-invalid-1", Kind: stages.Missing}}},
+		{Problems: []string{"invalid kind"}},
+		{Problems: []string{"bad pattern"}},
+		{RuleBody: s.RuleBody, Problems: []string{"duplicate mapping key: has"}},
+	}
+	if err := stages.Repair(t.Context(), d, s); err != nil {
+		t.Fatal(err)
+	}
+	prompt := sc.Requests[0].Messages[0].Content
+	for _, want := range []string{"duplicate mapping key: has", "invalid kind", "last tested", "func missed() {}\n```", "FAILURE-AST", "stopBy: end", "has", "inside", "all"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("纠错提示缺少 %q", want)
+		}
+	}
+	if strings.Contains(prompt, "obsolete error") || strings.Contains(prompt, "func allowed") || len(ag.dumped) != 1 {
+		t.Fatalf("不应带入过期错误或通过用例：%s", prompt)
+	}
+	s.Attempts = append(s.Attempts, stages.Attempt{RuleBody: s.RuleBody,
+		Failures: []stages.Failure{{Case: "user-valid-1", Kind: stages.Noisy, Hits: 1}}})
+	if err := stages.Repair(t.Context(), d, s); err != nil {
+		t.Fatal(err)
+	}
+	prompt = sc.Requests[1].Messages[0].Content
+	if strings.Contains(prompt, "func missed") || !strings.Contains(prompt, "func allowed") {
+		t.Fatalf("重新验证后应只展示当前失败的源码：%s", prompt)
+	}
+}
+
 func TestRepairRequiresFailedAttempt(t *testing.T) {
 	d := &stages.Deps{LLM: llm.NewScripted(), Lang: golang.New(), AstGrep: &fakeAstGrep{}}
 	s := newSession(t, "rule:\n  kind: x\n")

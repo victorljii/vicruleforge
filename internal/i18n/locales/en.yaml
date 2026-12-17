@@ -1,0 +1,449 @@
+cli.usage: "Usage:"
+cli.error: "Error: {{.Err}}"
+cli.short: "Compile coding conventions into tested ast-grep rules"
+cli.locale: "Interface language ({{.Tags}})"
+cli.unsupported: "Unsupported locale {{printf \"%q\" .Requested}}; using English. Supported locales: {{.Tags}}."
+cli.commands: "Available Commands:"
+cli.flags: "Flags:"
+cli.global_flags: "Global Flags:"
+cli.command: "command"
+cli.options: "flags"
+cli.default: "default"
+cli.more: 'Use "{{.Path}} [command] --help" for more information about a command.'
+cli.help: "Show help for {{.Name}}"
+cli.help_command: "Show help for a command"
+cli.version: "Show the version of {{.Name}}"
+cli.completion: "Generate a shell completion script"
+cli.completion_shell: "Generate the completion script for {{.Shell}}"
+cli.no_descriptions: "Disable completion descriptions"
+cli.unknown_flag: "Unknown flag: {{.Flag}}"
+cli.flag_required: "Flag {{.Flag}} requires an argument."
+cli.invalid_flag_value: 'Invalid value {{printf "%q" .Value}} for {{.Flag}}.'
+cli.invalid_flag: "Invalid flag syntax: {{.Flag}}"
+cli.arguments: "Invalid arguments. Usage: {{.Usage}}"
+cli.unknown_command: 'Unknown command {{printf "%q" .Name}}.{{if .Suggestions}} Did you mean: {{.Suggestions}}?{{end}}'
+cli.unknown_help: 'Unknown help topic: {{.Topic}}'
+cli.completion.bash: |-
+  Install bash-completion, then load completions for this session:
+    source <({{.Path}})
+  For new sessions, save the script in your bash-completion directory:
+    {{.Path}} > /etc/bash_completion.d/vicruleforge
+  With Homebrew, use $(brew --prefix)/etc/bash_completion.d/vicruleforge instead.
+cli.completion.zsh: |-
+  Enable completion with `autoload -U compinit; compinit`, then run:
+    source <({{.Path}})
+  For new sessions, save the script in a directory on fpath:
+    {{.Path}} > "${fpath[1]}/_vicruleforge"
+cli.completion.fish: |-
+  To load completions for this session:
+    {{.Path}} | source
+  To load completions for every new session:
+    {{.Path}} > ~/.config/fish/completions/vicruleforge.fish
+cli.completion.powershell: |-
+  To load completions for this session:
+    {{.Path}} | Out-String | Invoke-Expression
+  To load them for every new session, add this command to your PowerShell profile.
+
+# commands
+cmd.rule_name: "<rule-name>"
+cmd.new.short: "Create or resume a rule. The wizard prompts for missing details in the terminal."
+cmd.new.lang: "Target language: go / java / kotlin. Defaults to go or the language of the resumed draft."
+cmd.new.spec: "What the rule should check"
+cmd.new.bad: "File containing a violation (repeatable)"
+cmd.new.good: "File containing a valid example (repeatable)"
+cmd.new.yes: "Skip the wizard and generate from --spec and any supplied examples"
+cmd.new.overwrite: "Allow non-interactive generation to overwrite an existing rule bundle, including its extra copy"
+cmd.new.severity: "error / warning / info / hint (chosen by the model by default)"
+cmd.new.max_repair: "Maximum automatic repairs for missed violations and false positives, plus up to 2 additional rule corrections; 0 disables repairs"
+cmd.new.model: "Model name (defaults to VICRULEFORGE_MODEL)"
+cmd.new.negative_repair: "--max-repair must be non-negative"
+cmd.new.invalid_id: 'Rule name {{printf "%q" .ID}} must start with a lowercase letter or digit and contain only lowercase letters, digits and hyphens'
+cmd.new.invalid_severity: '--severity {{printf "%q" .Severity}} must be one of error, warning, info or hint'
+cmd.new.spec_required: "--yes requires --spec"
+cmd.new.incomplete: "Missing --spec or --bad. Run in a terminal to use the wizard. For non-interactive use, provide --spec with at least one --bad or with --yes."
+cmd.new.exists: "{{.Dir}} already exists. Use refine to update it or specify --overwrite to replace it."
+cmd.new.no_bad: "Warning: No violations supplied (--bad). Testing only with model-generated examples is less reliable."
+cmd.new.no_good: "Note: No valid examples supplied (--good). The rule cannot be checked for false positives in your code."
+cmd.new.saved: "Saved rule bundle: {{.Dir}}"
+
+cmd.rule_target: "<rule-name-or-directory>"
+cmd.refine.short: "Update a rule bundle using missed violations, false positives and additional requirements"
+cmd.refine.yes: "Update the specified bundle after validation without prompting"
+cmd.refine.bad: "Add a file with a missed violation (requires --yes, repeatable)"
+cmd.refine.good: "Add a file with a false positive (requires --yes, repeatable)"
+cmd.refine.spec: "Add requirements and supply new examples if the scope changes (requires --yes)"
+cmd.refine.severity: "Change severity (requires --yes)"
+cmd.refine.max_repair: "Maximum automatic repairs for missed violations and false positives, plus up to 2 additional rule corrections; 0 runs local validation only"
+cmd.refine.model: "Model to use for repairs"
+cmd.refine.invalid_options: "--max-repair must be non-negative and --severity must be error, warning, info or hint"
+cmd.refine.confirm: "Use --yes to confirm updating the original bundle when running non-interactively or supplying examples, requirements or severity"
+cmd.refine.no_changes: "Specify what to change with --bad, --good, --spec or --severity"
+cmd.refine.mismatch: "Directory name {{.Name}} does not match rule name {{.ID}}"
+cmd.refine.conflict: "A draft named {{.ID}} already exists. Finish or delete it first."
+cmd.refine.local_only: "{{.Err}}. Use --max-repair 0 for local validation only."
+cmd.refine.updated: "Updated rule bundle: {{.Dir}}"
+cmd.refine.missing_rule: "The draft is missing the original rule to refine"
+
+cmd.output: "Save an extra copy to <directory>/<rule-name>/"
+cmd.copy.failed: "Saved the primary rule bundle, but failed to save the extra copy: {{.Err}}"
+cmd.copy.saved: "Saved extra copy: {{.Dir}}"
+cmd.read_example: "Failed to read example file: {{.Err}}"
+cmd.log.failed: "Warning: Failed to write the run log: {{.Err}}"
+cmd.log.path: "Run log: {{.Dir}}"
+cmd.suggest.note: "Note: {{.Message}}"
+cmd.warning: "Warning: {{.Message}}"
+cmd.config.missing_key: "API key not set. Set OPENAI_API_KEY or specify api_key in a configuration file: {{.Files}}"
+cmd.config.missing_model: "No model specified. Use --model, set VICRULEFORGE_MODEL or specify model in a configuration file: {{.Files}}"
+cmd.config.read: "Failed to read {{.Path}}: {{.Err}}"
+cmd.config.invalid: "Invalid configuration in {{.Path}}: {{.Err}}"
+cmd.home.notice: "{{.Notice}} Current data directory: {{.Dir}}"
+cmd.home.legacy: "Older drafts and run logs are still in {{.Dir}}. Set {{.Env}} to that directory to keep using them."
+
+cmd.list.short: "List rule bundles"
+cmd.list.empty: "No rule bundles"
+cmd.show.short: "Show the specification, rule and tests in a bundle"
+cmd.show.title: "Rule bundle: {{.Dir}}"
+cmd.invalid_id: 'Invalid rule name {{printf "%q" .ID}}'
+cmd.bundle.read: "Failed to read rule bundle {{.Dir}}: {{.Err}}"
+cmd.bundle.mismatch: "Rule bundle directory {{.Dir}} does not match rule name {{.ID}}"
+cmd.delete.short: "Delete the primary rule bundle, keeping drafts, run logs and other copies"
+cmd.delete.yes: "Skip confirmation (required for non-interactive deletion)"
+cmd.delete.requires_yes: "Non-interactive rule bundle deletion requires --yes"
+cmd.delete.confirm: "Delete rule bundle {{.Dir}}?"
+cmd.delete.cancel: "Cancel (keep the rule bundle)"
+cmd.delete.accept: "Confirm deletion"
+cmd.delete.done: "Deleted rule bundle {{.ID}}"
+
+cmd.info.short: "Show version, data directories and rule bundle count"
+cmd.info.install: |-
+  VicRuleForge {{.Version}}
+  Installation directory: {{.Install}}
+  Data directory: {{.Data}}
+  Global configuration: {{.Config}}
+cmd.info.legacy: "Legacy data directory: {{.Dir}} (set {{.Env}} to this directory to keep using it)"
+cmd.info.paths: |-
+  Rule bundles: {{.Bundles}}
+  Drafts: {{.Drafts}}
+  Run logs: {{.Runs}}
+cmd.info.bundles:
+  one: "{{.Count}} rule bundle"
+  other: "{{.Count}} rule bundles"
+cmd.info.drafts:
+  one: "{{.Count}} unfinished draft"
+  other: "{{.Count}} unfinished drafts"
+
+cmd.draft.short: "Manage local rule drafts"
+cmd.draft.list.short: "List drafts by most recent update"
+cmd.draft.list.empty: "No drafts"
+cmd.draft.error: "{{.ID}}: {{.Err}}"
+cmd.draft.delete.short: "Delete a local draft without affecting exported rules"
+cmd.draft.delete.requires_yes: "Non-interactive draft deletion requires --yes"
+cmd.draft.delete.confirm: "Delete draft {{.ID}}?"
+cmd.draft.delete.cancel: "Cancel (keep the draft)"
+cmd.draft.delete.done: "Deleted draft {{.ID}}"
+cmd.draft.column.rule: "Rule"
+cmd.draft.column.language: "Language"
+cmd.draft.column.invalid: "Invalid"
+cmd.draft.column.valid: "Valid"
+cmd.draft.column.updated: "Updated"
+cmd.draft.column.resume: "Resume"
+cmd.draft.corrupt: "Corrupt"
+
+# ui
+ui.canceled: "Canceled"
+ui.canceled_marker: "(canceled)"
+ui.no_choices: "No options available"
+ui.choose_hint: "Use the arrow keys to select and Enter to confirm, or press a number."
+ui.completion_hint:
+  one: "{{.Count}} match. Use the arrow keys to select and Tab to confirm."
+  other: "{{.Count}} matches. Use the arrow keys to select and Tab to confirm."
+ui.empty: "(empty)"
+ui.multiline:
+  one: "{{.First}} … ({{.Count}} line)"
+  other: "{{.First}} … ({{.Count}} lines)"
+
+wizard.aborted: "Stopped. Draft saved."
+wizard.resume_new: "Draft saved. Run vicruleforge new {{.ID}} to resume."
+wizard.resume_refine: 'Draft saved. Run vicruleforge refine "{{.Dir}}" to resume.'
+wizard.draft.corrupt: "The draft was corrupt. Renamed it to {{.Backup}} and started over."
+wizard.draft.refine_exists: 'A refinement draft already exists. Run vicruleforge refine "{{.Dir}}" to resume.'
+wizard.draft.existing: "Existing draft {{.ID}}, updated {{.Time}}:"
+wizard.draft.continue: "Resume this draft"
+wizard.draft.rename: "Start a new draft under a different name"
+wizard.draft.overwrite: "Overwrite the existing draft and start over"
+wizard.draft.conflict: "The draft language ({{.Language}}) differs from --lang {{.Requested}}. Choose a new name or overwrite the draft. To resume it, omit --lang."
+wizard.draft.cancel: "Quit and keep the original draft"
+wizard.draft.choose: "What should we do with this draft?"
+wizard.draft.ignored: "Resuming the existing draft. Ignoring --spec, --bad and --good."
+wizard.draft.on_submit: "The original draft will be overwritten only when you submit the new spec. Press Ctrl+C before then to keep it."
+wizard.draft.immediate: "You supplied --spec. Confirming will overwrite the original draft immediately."
+wizard.draft.clear: "Overwriting clears the previous spec, cases and generated results."
+wizard.draft.confirm: "Overwrite draft {{.ID}} (target language: {{.Language}})?"
+wizard.draft.back: "Cancel and go back"
+wizard.confirm_overwrite: "Confirm overwrite"
+wizard.draft.preserved: "The original draft {{.ID}} was not overwritten."
+wizard.name.title: "New rule name"
+wizard.name.hint: "Use only lowercase letters, digits and hyphens."
+wizard.name.invalid: "Rule name {{.Name}} must start with a letter or digit and contain only lowercase letters, digits and hyphens."
+wizard.name.taken: "Draft {{.Name}} already exists. Choose another name."
+wizard.spec.title: "What should this rule check?"
+wizard.spec.hint: "Target language: {{.Language}}. Describe the convention in one or two sentences. Press Enter to submit or Alt+Enter for a new line."
+wizard.spec.empty: "The spec cannot be empty."
+wizard.review.generate: "Generate the rule"
+wizard.review.spec: "Edit the spec"
+wizard.review.bad: "Add invalid cases"
+wizard.review.good: "Add valid cases"
+wizard.review.missed: "Report a false negative (add invalid cases)"
+wizard.review.false_positive: "Report a false positive (add valid cases)"
+wizard.review.append: "Add to the spec"
+wizard.review.improve: "Verify and improve the current rule"
+wizard.review.ai_bad: "Generate invalid cases with AI"
+wizard.review.ai_good: "Generate valid cases with AI"
+wizard.review.remove: "Remove a case"
+wizard.review.next: "What's next?"
+wizard.review.required: "At least one invalid case is required to generate a rule."
+wizard.quit: "Quit and keep the draft"
+wizard.repair.title: "Automatic repair limit reached. Provide a repair hint and try one more round?"
+wizard.repair.hint: "Leave blank to return to the failure menu. The hint is sent to the model and recorded in the run log. It does not change the spec."
+wizard.generate.unexpressible: "Triage found that this spec cannot be expressed as an AST rule: {{.Reason}}"
+wizard.generate.again: "Regenerate"
+wizard.generate.failed: "Generation failed: {{.Err}}"
+wizard.generate.retry: "Retry"
+wizard.generate.choose: "How would you like to proceed?"
+wizard.back_to_review: "Go back and edit"
+wizard.result.save: "Save the rule bundle (rule.yml, test.yml, spec.md)"
+wizard.result.refine: "Refine the current rule"
+wizard.result.diff: "Show changes from the original bundle"
+wizard.result.next: "The rule passed all tests. What's next?"
+wizard.summary.missing: "(not set)"
+wizard.summary: |2-
+    Rule name: {{.ID}}
+    Target language: {{.Language}}
+    Spec: {{.Spec}}
+    Cases: {{.Invalid}} invalid, {{.Valid}} valid
+
+wizard.case.optional: "Valid cases help check for false positives in code you want to allow. You can skip them."
+wizard.case.title: "{{if .Invalid}}Invalid{{else}}Valid{{end}} case #{{.Number}}"
+wizard.case.hint: "Paste code or reference it with @file or @file#start-end.{{if .AI}} Enter {{.Command}} to generate cases with AI.{{end}}{{if .Required}} At least one case is required.{{else}} Leave blank and press Enter to finish.{{end}}"
+wizard.case.required: "At least one invalid case is required."
+wizard.case.no_ai: "AI case generation is not configured."
+wizard.case.incomplete: "The selected lines do not form a complete code snippet. Adjust the line range: {{.Err}}"
+wizard.case.parse: "Cannot parse the code: {{.Err}}"
+wizard.case.pasted: "pasted"
+wizard.case.generated: "AI-generated"
+wizard.case.added:
+  one: "Added {{if .Invalid}}invalid{{else}}valid{{end}} case #{{.Number}}: {{.Source}}, {{.Count}} line"
+  other: "Added {{if .Invalid}}invalid{{else}}valid{{end}} case #{{.Number}}: {{.Source}}, {{.Count}} lines"
+wizard.case.option: "{{if .Invalid}}Invalid{{else}}Valid{{end}} #{{.Number}}: {{.Source}}"
+wizard.case.keep_all: "Keep all cases"
+wizard.case.remove: "Which case should we remove?"
+wizard.case.invalid_choice: "Invalid selection: {{.Key}}"
+
+wizard.suggest.start: "Asking AI to generate {{if .Invalid}}invalid{{else}}valid{{end}} cases…"
+wizard.suggest.failed: "AI case generation failed: {{.Err}}"
+wizard.suggest.empty: "AI returned no usable cases."
+wizard.suggest.next:
+  one: "Kept {{.Count}} case from this batch. What's next?"
+  other: "Kept {{.Count}} cases from this batch. What's next?"
+wizard.suggest.done: "Continue"
+wizard.suggest.more: "Generate another batch"
+wizard.suggest.request: "Any requests for the next batch?"
+wizard.suggest.hint: "Optional. For example: More cases nested inside if statements."
+wizard.suggest.preview: "AI-suggested {{if .Invalid}}invalid{{else}}valid{{end}} case {{.Number}}/{{.Total}}: {{.Title}}"
+wizard.suggest.choose: "What should we do with this case?"
+wizard.suggest.keep: "Keep"
+wizard.suggest.edit: "Edit and keep"
+wizard.suggest.drop: "Discard"
+wizard.suggest.drop_rest: "Discard all remaining cases"
+wizard.suggest.kept: "Kept as {{if .Invalid}}invalid{{else}}valid{{end}} case #{{.Number}}"
+wizard.suggest.edit_title: "Edit this case"
+wizard.suggest.edit_hint: "Press Enter to submit or Alt+Enter for a new line. You can also use an @file reference."
+
+wizard.refine.conflict: "Draft {{.ID}} already exists for a different source. Finish or delete it first."
+wizard.refine.resume: "A draft already exists. Continue refining {{.ID}}?"
+wizard.refine.continue: "Continue refining"
+wizard.refine.start:
+  one: "Refining: {{.Dir}}\n{{.Count}} existing case is protected. The current rule is checked first and repaired only if there are false negatives or false positives."
+  other: "Refining: {{.Dir}}\n{{.Count}} existing cases are protected. The current rule is checked first and repaired only if there are false negatives or false positives."
+wizard.refine.append: "Add to the spec (keep the original text)"
+wizard.refine.hint: "To change what the rule matches, also add invalid or valid cases that demonstrate the new requirement."
+wizard.refine.unchanged: "{{.File}}: unchanged"
+wizard.refine.diff: "{{.File}} (changes start at line {{.Line}})"
+
+wizard.save.saved: "Saved rule bundle: {{.Dir}}"
+wizard.save.warning: "Warning: {{.Err}}"
+wizard.save.canceled: "Extra copy canceled. The main bundle is unaffected."
+wizard.save.failed: "Saved the main bundle to {{.Dir}}, but could not save the extra copy: {{.Err}}"
+wizard.save.overwrite: "{{.Dir}} already exists. Overwrite the entire rule bundle?"
+wizard.save.cancel: "Cancel and keep the original bundle"
+wizard.save.extra: "Save an extra copy in another directory?"
+wizard.save.none: "No"
+wizard.save.cwd: "Save in the current directory"
+wizard.save.other: "Choose another directory"
+wizard.save.directory: "Which directory should we save to?"
+wizard.save.hint: "A subdirectory named {{.ID}} will be created there."
+wizard.save.same: "The directory is the same as the main bundle's. Skipping the extra copy."
+wizard.save.copied: "Saved extra copy: {{.Dir}}"
+
+# pipeline
+pipeline.triage: "Assessing the convention…"
+pipeline.expressible: "Triage: expressible. {{.Reason}}"
+pipeline.partial: "Triage: partially expressible. {{.Reason}}"
+pipeline.unexpressible: "Triage: not expressible. {{.Reason}}"
+pipeline.limitation: "  Limitation: {{.Limitation}}"
+pipeline.generate: "Generating rule {{.ID}}…"
+pipeline.passed:
+  one: "Verification passed: {{.Count}} test case matched expectations."
+  other: "Verification passed: all {{.Count}} test cases matched expectations."
+pipeline.failed: "Verification failed: {{.Summary}}"
+pipeline.rejected: "Rule rejected: {{.Problems}}"
+pipeline.failures: "False negatives: {{.Missing}}; False positives: {{.Noisy}}"
+pipeline.correct: "Rule correction {{.Round}}/{{.Limit}} (does not count toward repairs for false negatives or false positives)…"
+pipeline.repair: "Repair round {{.Round}}…"
+pipeline.guided: "Trying one more repair with your hint…"
+pipeline.guided_detail: "1 guided repair"
+pipeline.corrections:
+  one: "{{.Count}} rule correction{{if .Guided}} and 1 guided repair{{end}}"
+  other: "{{.Count}} rule corrections{{if .Guided}} and 1 guided repair{{end}}"
+pipeline.exhausted:
+  one: "The rule still fails after {{.Count}} repair round{{if .Detail}} (including {{.Detail}}){{end}}: {{.Summary}}"
+  other: "The rule still fails after {{.Count}} repair rounds{{if .Detail}} (including {{.Detail}}){{end}}: {{.Summary}}"
+pipeline.log_failed: "Failed to write the run log: {{.Err}}"
+pipeline.missing_invalid: "No violating test cases are available. Provide at least one violating example with --bad."
+pipeline.id_mismatch: 'Specified rule ID {{printf "%q" .Requested}} does not match the original rule ID {{printf "%q" .Original}}'
+pipeline.language_mismatch: 'Current language {{printf "%q" .Requested}} does not match the original rule language {{printf "%q" .Original}}'
+
+stages.invalid_example: "Could not parse violating example {{.Index}}: {{.Err}}"
+stages.valid_example: "Could not parse compliant example {{.Index}}: {{.Err}}"
+stages.dump_ast: "Failed to dump the syntax tree for case {{.Name}}: {{.Err}}"
+stages.model_call: "Model call failed during {{.Stage}}: {{.Err}}"
+stages.model_output: "Invalid model output during {{.Stage}}: {{.Err}}"
+stages.json_parse: "Failed to parse JSON: {{.Err}}"
+stages.json_trailing: "Unexpected content after the JSON object"
+stages.unexpressible: "This convention cannot be expressed as an AST rule: {{.Reason}}"
+stages.invalid_meta: "Invalid rule metadata: {{.Err}}"
+stages.empty_reason: "reason must not be empty"
+stages.invalid_verdict: 'Invalid verdict {{printf "%q" .Verdict}}'
+stages.invalid_rule_id: 'rule_id {{printf "%q" .ID}} must start with a lowercase letter or digit and contain only lowercase letters, digits and hyphens'
+stages.invalid_severity: 'Invalid severity {{printf "%q" .Severity}}'
+stages.empty_message: "message must not be empty"
+stages.problem_separator: "; "
+stages.repair_requires_failure: "Repair requires a failed verification attempt"
+stages.empty_rule_body: "rule_body_yaml must not be empty"
+stages.invalid_expect: 'Invalid extra_cases[{{.Index}}].expect value {{printf "%q" .Expect}}'
+stages.extra_limit:
+  one: "The model added {{.Count}} test case. Only the first {{.Limit}} will be kept."
+  other: "The model added {{.Count}} test cases. Only the first {{.Limit}} will be kept."
+stages.discard_extra: "Discarded model-generated test case {{.Index}}: {{.Err}}"
+stages.empty_cases: "cases must not be empty"
+stages.empty_code: "cases[{{.Index}}].code must not be empty"
+stages.discard_suggestion: "Discarded AI-generated test case “{{.Title}}”: {{.Err}}"
+
+# storage
+bundle.single_document: "only one YAML document is allowed"
+bundle.parse_file: "cannot parse {{.File}}: {{.Err}}"
+bundle.invalid_rule: "rule.yml: {{.Err}}"
+bundle.missing_rule: "rule.yml is missing the rule body"
+bundle.test_id_mismatch: 'test.yml ID {{printf "%q" .TestID}} does not match rule.yml ID {{printf "%q" .RuleID}}'
+bundle.empty_spec: "spec.md must not be empty"
+bundle.empty_dir: "directory path must not be empty"
+bundle.invalid_dir: "{{.Path}} is not a regular directory"
+bundle.invalid_file: "{{.Path}} is not a regular file"
+bundle.id_mismatch: 'bundle ID {{printf "%q" .ID}} does not match the expected ID {{printf "%q" .Expected}}'
+bundle.exists: "{{.Dir}}: {{.Err}}"
+bundle.unexpected_files: "{{.Dir}} must contain exactly rule.yml, test.yml and spec.md"
+bundle.source_changed: "the original rule bundle has changed"
+bundle.nested_copy: "cannot save an extra copy inside the primary rule bundle at {{.Dir}}"
+bundle.invalid_revision: "refining a rule cannot change its ID or remove existing test cases"
+bundle.invalid_case_list: "cannot append test cases: {{.Group}} in test.yml is not a list"
+
+caseref.missing_prefix: "a file reference must start with @"
+caseref.multiline: "reference one file at a time, without mixing in code"
+caseref.unclosed_quote: "missing closing quote in file path"
+caseref.missing_path: "missing file path after @"
+caseref.invalid_suffix: 'unexpected {{printf "%q" .Suffix}} after the path; use #10 or #10-20 for line numbers'
+caseref.reversed_range: "start line {{.Start}} is greater than end line {{.End}}"
+caseref.invalid_line: 'invalid line number {{printf "%q" .Line}}; line numbers start at 1, as in #10 or #10-20'
+caseref.not_found: "file {{.Path}} does not exist"
+caseref.directory: "{{.Path}} is a directory; reference a file instead"
+caseref.too_large: "{{.Path}} exceeds {{.Limit}} KB; use #start-end to reference only the relevant lines"
+caseref.not_text: "{{.Path}} is not a text file"
+caseref.line_out_of_range:
+  one: "{{.Path}} has only {{.Count}} line; line {{.Start}} is out of range"
+  other: "{{.Path}} has only {{.Count}} lines; line {{.Start}} is out of range"
+caseref.range_out_of_range:
+  one: "{{.Path}} has only {{.Count}} line; lines {{.Start}}-{{.End}} are out of range"
+  other: "{{.Path}} has only {{.Count}} lines; lines {{.Start}}-{{.End}} are out of range"
+
+draft.not_found: "draft not found"
+draft.corrupt_file: "corrupt draft file {{.Path}}: {{.Err}}"
+draft.read_dir: "cannot read the drafts directory: {{.Err}}"
+draft.read_file: "cannot read the draft: {{.Err}}"
+draft.id_mismatch: 'stored rule name {{printf "%q" .ID}} does not match the directory'
+draft.create_dir: "cannot create the draft directory: {{.Err}}"
+draft.save_file: "cannot save the draft: {{.Err}}"
+draft.invalid_id: 'invalid rule name {{printf "%q" .ID}}'
+draft.open_dir: "cannot open the drafts directory: {{.Err}}"
+draft.delete_file: "cannot delete the draft: {{.Err}}"
+draft.quarantine_file: "cannot quarantine the corrupt draft: {{.Err}}"
+draft.test_id_mismatch: "rule and test IDs do not match: {{.RuleID}} / {{.TestID}}"
+draft.read_source: "cannot read the original rule bundle at {{.Dir}}: {{.Err}}"
+draft.source_changed: "the original rule bundle at {{.Dir}} has changed. Refinement stopped to preserve external edits. Review the changes before resuming the draft."
+
+home.executable_missing: "Cannot locate the executable. Using the user configuration directory."
+home.shared_install: "The executable is in a system or shared directory. Using the user configuration directory."
+home.read_only: "The installation directory is not writable. Using the user configuration directory."
+home.legacy_data: "Legacy data in the user configuration directory was not migrated automatically."
+home.config_missing: "cannot locate the user configuration directory; set {{.Env}} to specify the data directory: {{.Err}}"
+
+rule.separator: "; "
+rule.invalid_id: 'rule ID {{printf "%q" .ID}} must contain only lowercase letters, digits and hyphens and start with a letter or digit'
+rule.missing_language: "missing language"
+rule.invalid_severity: 'severity {{printf "%q" .Severity}} must be one of error, warning, info or hint'
+rule.missing_message: "missing message"
+rule.invalid_body_yaml: "rule body is not valid YAML: {{.Err}}"
+rule.body_mapping: "rule body must be a YAML mapping"
+rule.forbidden_field: "{{.Field}} is not allowed in v0.1"
+rule.unexpected_field: "rule body may contain only rule, constraints and utils; found {{.Field}}"
+rule.rule_mapping: "rule must be a mapping"
+rule.missing_rule: "missing rule"
+rule.invalid_source_yaml: "original rule is not valid YAML: {{.Err}}"
+rule.single_document: "the original rule must contain exactly one YAML document"
+rule.source_mapping: "the original rule must be a YAML mapping"
+rule.field_name: 'field name {{printf "%q" .Field}} in the original rule must be a string'
+rule.duplicate_field: 'duplicate field {{printf "%q" .Field}} in the original rule'
+rule.field_value: "{{.Field}} in the original rule must be a string without an anchor"
+rule.invalid_source: "invalid original rule: {{.Err}}"
+
+runlog.invalid_name: 'invalid run log name: {{printf "%q" .ID}} / {{printf "%q" .Action}}'
+runlog.create_dir: "cannot create run log directory: {{.Err}}"
+
+# engine
+astgrep.resolve_binary: 'failed to resolve the ast-grep executable {{.Path}} specified by {{.Env}}: {{.Err}}'
+astgrep.not_found: 'ast-grep not found: install version {{.MinVersion}} or later, or set {{.Env}} to the executable path'
+astgrep.wrapper_script: 'ast-grep resolves to a wrapper script ({{.Path}}) that breaks multiline arguments. Set {{.Env}} to the path of the native ast-grep.exe'
+astgrep.run: 'failed to run ast-grep: {{.Err}}'
+astgrep.invalid_version_output: 'unrecognized version output: {{.Output}}'
+astgrep.invalid_version: 'unrecognized version number: {{.Version}}'
+astgrep.version_too_old: '{{.Version}} is below the minimum required version {{.MinVersion}}'
+astgrep.create_temp_dir: 'failed to create a temporary directory: {{.Err}}'
+astgrep.parse_output: 'failed to parse ast-grep output: {{.Err}}'
+astgrep.scan_failed: 'scan: ast-grep exited with code {{.Code}}: {{.Detail}}'
+astgrep.dump_failed: 'dump syntax tree: ast-grep exited with code {{.Code}}: {{.Detail}}'
+astgrep.tool_failed: '{{.Op}}: ast-grep exited with code {{.Code}}: {{.Detail}}'
+astgrep.rule_rejected: 'ast-grep rejected the rule: {{.Message}}'
+
+lang.unsupported: 'unsupported language {{.ID}}; available languages: {{.Available}}'
+lang.empty_snippet: 'code snippet is empty'
+lang.syntax_error: '{{.Language}} syntax error: {{.Detail}}'
+lang.parse_completed: 'failed to parse the completed snippet: {{.Err}}'
+
+llm.http_error: 'model service returned {{.Status}}: {{.Body}}'
+llm.request_failed: 'request to the model service failed: {{.Err}}'
+llm.read_response: 'failed to read the model service response: {{.Err}}'
+llm.parse_response: 'failed to parse the model service response: {{.Err}}'
+llm.no_choices: 'model service response contains no choices'
+llm.scripted_exhausted: 'Scripted: no more responses for stage {{.Stage}}'
+
+evalset.read_case: 'failed to read case {{.Name}}: {{.Err}}'
+evalset.missing_files: 'missing spec.md or bad*.go'

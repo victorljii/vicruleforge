@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 var (
@@ -23,9 +24,10 @@ var (
 
 // Terminal 是 ask.Prompter 的终端实现；Base 是补全和相对路径的起点。
 type Terminal struct {
-	In   io.Reader
-	Out  io.Writer
-	Base string
+	Locale i18n.Locale
+	In     io.Reader
+	Out    io.Writer
+	Base   string
 }
 
 // IsTerminal 判断 f 是不是交互终端。
@@ -35,7 +37,7 @@ func IsTerminal(f *os.File) bool {
 
 // Text 提出一次文本问题并返回答案。
 func (t Terminal) Text(spec ask.Text) (string, error) {
-	final, err := t.run(newInput(spec, t.Base))
+	final, err := t.run(t.newInput(spec))
 	if err != nil {
 		return "", err
 	}
@@ -49,9 +51,9 @@ func (t Terminal) Text(spec ask.Text) (string, error) {
 // Choose 提出一次选择并返回被选中项的 Key。
 func (t Terminal) Choose(title string, choices []ask.Choice) (string, error) {
 	if len(choices) == 0 {
-		return "", errors.New("没有可选项")
+		return "", i18n.NewError("ui.no_choices")
 	}
-	final, err := t.run(chooseModel{title: title, choices: choices})
+	final, err := t.run(chooseModel{locale: t.Locale, title: title, choices: choices})
 	if err != nil {
 		return "", err
 	}

@@ -5,9 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"strings"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // Match 是一条命中。Line 和 Column 从 0 开始。
@@ -49,7 +50,7 @@ func ParseStream(r io.Reader) ([]Match, error) {
 		}
 		var m rawMatch
 		if err := json.Unmarshal(line, &m); err != nil {
-			return nil, fmt.Errorf("解析 ast-grep 输出失败：%w", err)
+			return nil, i18n.Wrap(err, "astgrep.parse_output")
 		}
 		ms = append(ms, Match{
 			File: m.File, Text: m.Text, RuleID: m.RuleID,
@@ -76,10 +77,10 @@ func (r *Runner) ScanRule(ctx context.Context, rulePath string, paths ...string)
 			return nil, err
 		}
 		if e.ExitCode == 1 && len(matches) == 0 {
-			return nil, &ToolError{Op: "扫描", Exec: e}
+			return nil, &ToolError{Op: opScan, Exec: e}
 		}
 		return matches, nil
 	default:
-		return nil, &ToolError{Op: "扫描", Exec: e}
+		return nil, &ToolError{Op: opScan, Exec: e}
 	}
 }

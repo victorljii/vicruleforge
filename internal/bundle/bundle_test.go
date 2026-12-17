@@ -1,12 +1,14 @@
 package bundle
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
@@ -112,6 +114,19 @@ func TestInvalidBundle(t *testing.T) {
 	}
 }
 
+func TestBundleDiagnostics(t *testing.T) {
+	zh, _ := i18n.Match("zh-CN")
+	_, err := (Bundle{RuleYAML: "id: demo\nseverity: error\nmessage: m\n"}).Meta()
+	var problems rule.Problems
+	if !errors.As(err, &problems) || err.Error() != "rule.yml: missing language" || zh.Error(err) != "rule.yml：缺少 language" {
+		t.Fatalf("metadata error = %v", err)
+	}
+	_, err = (Bundle{TestsYAML: "id: demo\n---\nid: another\n"}).Tests()
+	if err == nil || err.Error() != "cannot parse test.yml: only one YAML document is allowed" || zh.Error(err) != "解析 test.yml：只允许一份 YAML 文档" {
+		t.Fatalf("test file error = %v", err)
+	}
+}
+
 func TestConflictPreservesFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "no-defer")
 	b := example("no-defer")
@@ -120,7 +135,7 @@ func TestConflictPreservesFiles(t *testing.T) {
 	}
 	next := b
 	next.Spec = "新规范"
-	if next.Save(dir, false) == nil || example("other").Save(dir, true) == nil {
+	if !errors.Is(next.Save(dir, false), os.ErrExist) || example("other").Save(dir, true) == nil {
 		t.Fatal("新建重名或覆盖不同 ID 时必须失败")
 	}
 	checkBundle(t, dir, b)
@@ -178,6 +193,18 @@ func TestRollbackAfterMove(t *testing.T) {
 	}
 }
 
+func TestRollbackPreservesBothCauses(t *testing.T) {
+	_, invalid := Load("")
+	cleanup := &os.PathError{Op: "remove", Path: "dir", Err: os.ErrPermission}
+	err := withRollback(invalid, cleanup)
+	var pathErr *os.PathError
+	zh, _ := i18n.Match("zh-CN")
+	if !errors.Is(err, invalid) || !errors.Is(err, os.ErrPermission) || !errors.As(err, &pathErr) ||
+		pathErr != cleanup || zh.Error(err) != "目录不能为空\n"+cleanup.Error() {
+		t.Fatalf("rollback: %v", err)
+	}
+}
+
 func TestRollbackOnCleanup(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "no-defer")
@@ -188,8 +215,9 @@ func TestRollbackOnCleanup(t *testing.T) {
 	// 模拟校验后出现额外文件，旧目录无法清理。
 	extra := filepath.Join(dir, "notes.md")
 	write(t, extra, "保留")
-	if err := b.swap(dir, ""); err == nil {
-		t.Fatal("旧目录清理失败，应回滚")
+	zh, _ := i18n.Match("zh-CN")
+	if err := b.swap(dir, ""); err == nil || !strings.Contains(zh.Error(err), "必须且只能包含") {
+		t.Fatalf("旧目录清理失败，应回滚并提示额外文件：%v", err)
 	}
 	if got, err := Load(dir); err != nil || got != b {
 		t.Fatalf("未恢复旧包：%+v，错误：%v", got, err)

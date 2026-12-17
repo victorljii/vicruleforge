@@ -1,0 +1,436 @@
+cli.usage: "用法："
+cli.error: "错误：{{.Err}}"
+cli.short: "把代码约定编译成经过测试的 ast-grep 规则"
+cli.locale: "界面语言（{{.Tags}}）"
+cli.unsupported: "不支持语言 {{printf \"%q\" .Requested}}，已回退到英语。支持的语言：{{.Tags}}。"
+cli.commands: "可用命令："
+cli.flags: "选项："
+cli.global_flags: "全局选项："
+cli.command: "命令"
+cli.options: "选项"
+cli.default: "默认值"
+cli.more: '使用「{{.Path}} [命令] --help」查看命令详情。'
+cli.help: "显示 {{.Name}} 的帮助"
+cli.help_command: "查看命令帮助"
+cli.version: "显示 {{.Name}} 的版本"
+cli.completion: "生成终端自动补全脚本"
+cli.completion_shell: "生成 {{.Shell}} 的补全脚本"
+cli.no_descriptions: "不显示补全说明"
+cli.unknown_flag: "未知选项：{{.Flag}}"
+cli.flag_required: "选项 {{.Flag}} 需要参数。"
+cli.invalid_flag_value: '选项 {{.Flag}} 的值 {{printf "%q" .Value}} 无效。'
+cli.invalid_flag: "选项语法无效：{{.Flag}}"
+cli.arguments: "参数不正确。用法：{{.Usage}}"
+cli.unknown_command: '未知命令 {{printf "%q" .Name}}。{{if .Suggestions}}你想用的是 {{.Suggestions}} 吗？{{end}}'
+cli.unknown_help: '未找到帮助主题：{{.Topic}}'
+cli.completion.bash: |-
+  安装 bash-completion 后，在当前会话中执行：
+    source <({{.Path}})
+  如需在新会话中自动加载，将脚本保存到 bash-completion 目录：
+    {{.Path}} > /etc/bash_completion.d/vicruleforge
+  使用 Homebrew 时，改用 $(brew --prefix)/etc/bash_completion.d/vicruleforge。
+cli.completion.zsh: |-
+  使用 `autoload -U compinit; compinit` 启用补全，然后在当前会话中执行：
+    source <({{.Path}})
+  如需在新会话中自动加载，将脚本保存到 fpath 中的目录：
+    {{.Path}} > "${fpath[1]}/_vicruleforge"
+cli.completion.fish: |-
+  在当前会话中加载补全：
+    {{.Path}} | source
+  如需在新会话中自动加载，执行：
+    {{.Path}} > ~/.config/fish/completions/vicruleforge.fish
+cli.completion.powershell: |-
+  在当前会话中加载补全：
+    {{.Path}} | Out-String | Invoke-Expression
+  如需在新会话中自动加载，将上面的命令添加到 PowerShell 配置文件中。
+
+# commands
+cmd.rule_name: "<规则名>"
+cmd.new.short: "新建或继续一条规则：缺少的信息会在终端里逐步询问"
+cmd.new.lang: "目标语言：go / java / kotlin，默认 go，继续草稿时沿用原语言"
+cmd.new.spec: "规范：这条规则要检查什么"
+cmd.new.bad: "违规示例文件，可多次指定"
+cmd.new.good: "合规示例文件，可多次指定"
+cmd.new.yes: "不进入交互向导，直接用 --spec 和已有示例生成"
+cmd.new.overwrite: "允许非交互生成覆盖已有同名规则包（含额外副本）"
+cmd.new.severity: "error / warning / info / hint，默认由模型给出"
+cmd.new.max_repair: "漏报/误报自动修复上限，另有最多 2 轮规则纠错；0 禁用修复"
+cmd.new.model: "模型名，默认读环境变量 VICRULEFORGE_MODEL"
+cmd.new.negative_repair: "--max-repair 必须非负"
+cmd.new.invalid_id: '规则名 {{printf "%q" .ID}} 只能包含小写字母、数字和连字符，且以字母或数字开头'
+cmd.new.invalid_severity: '--severity {{printf "%q" .Severity}} 必须是 error、warning、info、hint 之一'
+cmd.new.spec_required: "--yes 需要同时给出 --spec"
+cmd.new.incomplete: "缺少 --spec 或 --bad：在终端里运行会进入交互向导；非交互运行请给出 --spec 和至少一个 --bad，或者加 --yes"
+cmd.new.exists: "{{.Dir}} 已存在，可使用 refine 迭代或显式指定 --overwrite 覆盖"
+cmd.new.no_bad: "警告：没有提供违规示例（--bad），规则只能靠模型生成的用例验证，可信度更低。"
+cmd.new.no_good: "提示：没有提供合规示例（--good），无法检查规则会不会误报你关心的写法。"
+cmd.new.saved: "已保存规则包：{{.Dir}}"
+
+cmd.rule_target: "<规则名或规则包目录>"
+cmd.refine.short: "根据漏报、误报和补充规范迭代已有规则包"
+cmd.refine.yes: "非交互：验证通过后更新指定的规则包"
+cmd.refine.bad: "追加漏报用例文件（配合 --yes，可重复）"
+cmd.refine.good: "追加误报用例文件（配合 --yes，可重复）"
+cmd.refine.spec: "追加规范，检查范围的变化请同时提供新用例（配合 --yes）"
+cmd.refine.severity: "修改严重级别（配合 --yes）"
+cmd.refine.max_repair: "漏报/误报自动修复上限，另有最多 2 轮规则纠错；0 表示仅本地验证"
+cmd.refine.model: "修复模型名"
+cmd.refine.invalid_options: "--max-repair 必须非负，--severity 必须为 error、warning、info 或 hint"
+cmd.refine.confirm: "非交互迭代或传入用例、规范、严重级别时，请使用 --yes 确认更新原包"
+cmd.refine.no_changes: "请用 --bad、--good、--spec 或 --severity 指定改进内容"
+cmd.refine.mismatch: "目录名 {{.Name}} 和规则名 {{.ID}} 不一致"
+cmd.refine.conflict: "已有同名草稿 {{.ID}}，请先完成或删除草稿"
+cmd.refine.local_only: "{{.Err}}；可用 --max-repair 0 仅在本地验证"
+cmd.refine.updated: "已更新规则包：{{.Dir}}"
+cmd.refine.missing_rule: "迭代草稿缺少原规则"
+
+cmd.output: "额外保存一份到 <目录>/<规则名>/"
+cmd.copy.failed: "主规则包已保存，额外副本保存失败：{{.Err}}"
+cmd.copy.saved: "已保存额外副本：{{.Dir}}"
+cmd.read_example: "读取示例文件失败：{{.Err}}"
+cmd.log.failed: "警告：写运行记录失败：{{.Err}}"
+cmd.log.path: "运行记录：{{.Dir}}"
+cmd.suggest.note: "提示：{{.Message}}"
+cmd.warning: "警告：{{.Message}}"
+cmd.config.missing_key: "未设置 API key：请设置环境变量 OPENAI_API_KEY，或在以下配置文件之一里写 api_key：{{.Files}}"
+cmd.config.missing_model: "未指定模型：请用 --model 参数、环境变量 VICRULEFORGE_MODEL，或在以下配置文件之一里写 model：{{.Files}}"
+cmd.config.read: "读取 {{.Path}} 失败：{{.Err}}"
+cmd.config.invalid: "{{.Path}} 不是合法的配置：{{.Err}}"
+cmd.home.notice: "{{.Notice}} 当前数据目录：{{.Dir}}"
+cmd.home.legacy: "旧草稿和运行记录仍在 {{.Dir}}，可设置 {{.Env}} 指向此处继续使用。"
+
+cmd.list.short: "列出正式规则包"
+cmd.list.empty: "暂无规则包"
+cmd.show.short: "查看规则包的规范、规则和用例"
+cmd.show.title: "规则包：{{.Dir}}"
+cmd.invalid_id: '无效的规则名 {{printf "%q" .ID}}'
+cmd.bundle.read: "读取规则包 {{.Dir}} 失败：{{.Err}}"
+cmd.bundle.mismatch: "规则包目录 {{.Dir}} 与规则名 {{.ID}} 不一致"
+cmd.delete.short: "删除主规则包，保留草稿、运行记录和其他副本"
+cmd.delete.yes: "跳过删除确认（非交互运行时必填）"
+cmd.delete.requires_yes: "非交互删除规则包需要明确指定 --yes"
+cmd.delete.confirm: "确认删除规则包 {{.Dir}}？"
+cmd.delete.cancel: "取消（保留规则包）"
+cmd.delete.accept: "确认删除"
+cmd.delete.done: "已删除规则包 {{.ID}}"
+
+cmd.info.short: "查看工具、数据目录和规则包数量"
+cmd.info.install: |-
+  VicRuleForge {{.Version}}
+  程序目录：{{.Install}}
+  数据目录：{{.Data}}
+  全局配置：{{.Config}}
+cmd.info.legacy: "旧数据目录：{{.Dir}}（可设置 {{.Env}} 指向此处继续使用）"
+cmd.info.paths: |-
+  规则目录：{{.Bundles}}
+  草稿目录：{{.Drafts}}
+  运行记录：{{.Runs}}
+cmd.info.bundles:
+  other: "已有规则：{{.Count}} 条"
+cmd.info.drafts:
+  other: "未完成草稿：{{.Count}} 条"
+
+cmd.draft.short: "管理本地规则草稿"
+cmd.draft.list.short: "按最近更新时间列出草稿"
+cmd.draft.list.empty: "暂无草稿"
+cmd.draft.error: "{{.ID}}：{{.Err}}"
+cmd.draft.delete.short: "删除指定的本地草稿，不影响已导出的规则"
+cmd.draft.delete.requires_yes: "非交互删除草稿需要明确指定 --yes"
+cmd.draft.delete.confirm: "确认删除草稿 {{.ID}}？"
+cmd.draft.delete.cancel: "取消（保留草稿）"
+cmd.draft.delete.done: "已删除草稿 {{.ID}}"
+cmd.draft.column.rule: "规则名"
+cmd.draft.column.language: "语言"
+cmd.draft.column.invalid: "违规"
+cmd.draft.column.valid: "合规"
+cmd.draft.column.updated: "更新时间"
+cmd.draft.column.resume: "继续命令"
+cmd.draft.corrupt: "已损坏"
+
+# ui
+ui.canceled: "已取消"
+ui.canceled_marker: "（已取消）"
+ui.no_choices: "没有可选项"
+ui.choose_hint: "上下键选择，回车确认，也可以直接按数字"
+ui.completion_hint:
+  other: "共 {{.Count}} 项，上下键选择，Tab 确认"
+ui.empty: "（空）"
+ui.multiline:
+  other: "{{.First}} …（共 {{.Count}} 行）"
+
+wizard.aborted: "已中止，草稿已保存"
+wizard.resume_new: "草稿已保存，下次运行 vicruleforge new {{.ID}} 继续。"
+wizard.resume_refine: '草稿已保存，下次运行 vicruleforge refine "{{.Dir}}" 继续。'
+wizard.draft.corrupt: "草稿文件已损坏，已改名为 {{.Backup}}，重新开始。"
+wizard.draft.refine_exists: '已有迭代草稿，请运行 vicruleforge refine "{{.Dir}}" 继续'
+wizard.draft.existing: "已有草稿 {{.ID}}，更新于 {{.Time}}："
+wizard.draft.continue: "继续这份草稿"
+wizard.draft.rename: "换个名字新建"
+wizard.draft.overwrite: "覆盖已有草稿，重新开始"
+wizard.draft.conflict: "草稿语言 {{.Language}} 与 --lang {{.Requested}} 不一致。可换名新建或覆盖；如需继续原稿，请省略 --lang。"
+wizard.draft.cancel: "退出（保留原草稿）"
+wizard.draft.choose: "怎么处理这份草稿？"
+wizard.draft.ignored: "继续已有草稿，命令行给的 --spec、--bad、--good 已忽略。"
+wizard.draft.on_submit: "提交新规范后才会覆盖原稿，之前按 Ctrl+C 可保留原稿。"
+wizard.draft.immediate: "已指定 --spec，确认后会立即覆盖原稿。"
+wizard.draft.clear: "覆盖会清空旧规范、用例和生成结果。"
+wizard.draft.confirm: "确认覆盖草稿 {{.ID}}（目标语言：{{.Language}}）？"
+wizard.draft.back: "取消，返回上一步"
+wizard.confirm_overwrite: "确认覆盖"
+wizard.draft.preserved: "未覆盖，已保留原草稿 {{.ID}}。"
+wizard.name.title: "新的规则名"
+wizard.name.hint: "只能包含小写字母、数字和连字符"
+wizard.name.invalid: "规则名 {{.Name}} 只能包含小写字母、数字和连字符，且以字母或数字开头"
+wizard.name.taken: "草稿 {{.Name}} 也已存在，换一个名字"
+wizard.spec.title: "这条规则要检查什么？"
+wizard.spec.hint: "目标语言：{{.Language}}。用一两句话描述约定。回车提交，Alt+Enter 换行"
+wizard.spec.empty: "规范不能为空"
+wizard.review.generate: "生成规则"
+wizard.review.spec: "修改规范"
+wizard.review.bad: "添加违规用例"
+wizard.review.good: "添加合规用例"
+wizard.review.missed: "反馈漏报（添加违规用例）"
+wizard.review.false_positive: "反馈误报（添加合规用例）"
+wizard.review.append: "补充规范"
+wizard.review.improve: "验证并改进当前规则"
+wizard.review.ai_bad: "让 AI 生成违规用例"
+wizard.review.ai_good: "让 AI 生成合规用例"
+wizard.review.remove: "删除用例"
+wizard.review.next: "下一步做什么？"
+wizard.review.required: "至少需要一条违规用例才能生成。"
+wizard.quit: "退出（保留草稿）"
+wizard.repair.title: "自动修复已达上限。补充修复提示，再试 1 轮？"
+wizard.repair.hint: "留空返回失败菜单。提示会发给模型并写入运行日志，不修改规范。"
+wizard.generate.unexpressible: "分诊认为这条规范不能写成 AST 规则：{{.Reason}}"
+wizard.generate.again: "重新生成"
+wizard.generate.failed: "生成失败：{{.Err}}"
+wizard.generate.retry: "重试"
+wizard.generate.choose: "怎么处理？"
+wizard.back_to_review: "返回修改"
+wizard.result.save: "保存规则包（rule.yml、test.yml、spec.md）"
+wizard.result.refine: "基于当前规则继续改进"
+wizard.result.diff: "查看与原规则包的差异"
+wizard.result.next: "规则已通过测试，下一步？"
+wizard.summary.missing: "（未填写）"
+wizard.summary: |2-
+    规则名：{{.ID}}
+    目标语言：{{.Language}}
+    规范：{{.Spec}}
+    用例：违规 {{.Invalid}} 条，合规 {{.Valid}} 条
+
+wizard.case.optional: "合规用例用来检查规则会不会误报你关心的写法，可以不给。"
+wizard.case.title: "第 {{.Number}} 条{{if .Invalid}}违规{{else}}合规{{end}}用例"
+wizard.case.hint: "输入 @文件 或 @文件#起-止 引用代码，也可以直接粘贴一段代码{{if .AI}}，输入 {{.Command}} 让 AI 生成{{end}}。{{if .Required}}至少需要一条{{else}}留空回车结束{{end}}"
+wizard.case.required: "至少需要一条违规用例"
+wizard.case.no_ai: "当前没有配置 AI 生成用例"
+wizard.case.incomplete: "所选行不是完整的代码片段，请调整行号：{{.Err}}"
+wizard.case.parse: "代码无法解析：{{.Err}}"
+wizard.case.pasted: "粘贴"
+wizard.case.generated: "AI 生成"
+wizard.case.added:
+  other: "已添加{{if .Invalid}}违规{{else}}合规{{end}}用例 #{{.Number}}：{{.Source}}，{{.Count}} 行"
+wizard.case.option: "{{if .Invalid}}违规{{else}}合规{{end}} #{{.Number}}：{{.Source}}"
+wizard.case.keep_all: "不删除"
+wizard.case.remove: "删除哪一条用例？"
+wizard.case.invalid_choice: "无效的选择 {{.Key}}"
+
+wizard.suggest.start: "正在让 AI 生成{{if .Invalid}}违规{{else}}合规{{end}}用例…"
+wizard.suggest.failed: "AI 生成失败：{{.Err}}"
+wizard.suggest.empty: "AI 没有给出可用的用例。"
+wizard.suggest.next:
+  other: "这一批保留了 {{.Count}} 条，接下来？"
+wizard.suggest.done: "继续"
+wizard.suggest.more: "再生成一批"
+wizard.suggest.request: "对下一批有什么要求？"
+wizard.suggest.hint: "可以留空，例如：多来几个嵌套在 if 里的"
+wizard.suggest.preview: "AI 建议的{{if .Invalid}}违规{{else}}合规{{end}}用例 {{.Number}}/{{.Total}}：{{.Title}}"
+wizard.suggest.choose: "怎么处理这条用例？"
+wizard.suggest.keep: "保留"
+wizard.suggest.edit: "修改后保留"
+wizard.suggest.drop: "丢弃"
+wizard.suggest.drop_rest: "丢弃剩下的全部"
+wizard.suggest.kept: "已保留为{{if .Invalid}}违规{{else}}合规{{end}}用例 #{{.Number}}"
+wizard.suggest.edit_title: "修改这条用例"
+wizard.suggest.edit_hint: "回车提交，Alt+Enter 换行；也可以改成 @文件 引用"
+
+wizard.refine.conflict: "已有其他来源的同名草稿 {{.ID}}，请先完成或删除该草稿"
+wizard.refine.resume: "已有草稿，是否继续迭代 {{.ID}}？"
+wizard.refine.continue: "继续迭代"
+wizard.refine.start:
+  other: "正在迭代：{{.Dir}}\n原有 {{.Count}} 条用例受保护。先验证已有规则，有漏报或误报时再修复。"
+wizard.refine.append: "补充规范（保留原文）"
+wizard.refine.hint: "若需改变匹配行为，请同时添加能体现新要求的违规或合规用例。"
+wizard.refine.unchanged: "{{.File}}：未修改"
+wizard.refine.diff: "{{.File}}（从第 {{.Line}} 行开始替换）"
+
+wizard.save.saved: "已保存规则包：{{.Dir}}"
+wizard.save.warning: "警告：{{.Err}}"
+wizard.save.canceled: "已取消额外保存，主规则包不受影响。"
+wizard.save.failed: "主规则包已保存到 {{.Dir}}，额外副本保存失败：{{.Err}}"
+wizard.save.overwrite: "{{.Dir}} 已存在，是否覆盖整个规则包？"
+wizard.save.cancel: "取消（保留原包）"
+wizard.save.extra: "是否额外保存一份到其他目录？"
+wizard.save.none: "不需要"
+wizard.save.cwd: "保存到当前目录"
+wizard.save.other: "指定其他目录"
+wizard.save.directory: "保存到哪个目录？"
+wizard.save.hint: "将在该目录下创建 {{.ID}} 子目录"
+wizard.save.same: "与主规则包目录相同，跳过额外保存。"
+wizard.save.copied: "已保存额外副本：{{.Dir}}"
+
+# pipeline
+pipeline.triage: "分诊中…"
+pipeline.expressible: "分诊结论：能表达。{{.Reason}}"
+pipeline.partial: "分诊结论：部分能表达。{{.Reason}}"
+pipeline.unexpressible: "分诊结论：不能表达。{{.Reason}}"
+pipeline.limitation: "  局限：{{.Limitation}}"
+pipeline.generate: "生成规则 {{.ID}}…"
+pipeline.passed:
+  other: "校验通过：{{.Count}} 条用例全部符合预期"
+pipeline.failed: "校验未通过：{{.Summary}}"
+pipeline.rejected: "规则被拒绝：{{.Problems}}"
+pipeline.failures: "漏报 {{.Missing}} 条，误报 {{.Noisy}} 条"
+pipeline.correct: "规则纠错 {{.Round}}/{{.Limit}}（不计入漏报和误报修复轮数）…"
+pipeline.repair: "第 {{.Round}} 轮修复…"
+pipeline.guided: "按补充提示继续修复 1 轮…"
+pipeline.guided_detail: "人工提示 1 轮"
+pipeline.corrections:
+  other: "规则纠错 {{.Count}} 轮{{if .Guided}}、人工提示 1 轮{{end}}"
+pipeline.exhausted:
+  other: "修复 {{.Count}} 轮{{if .Detail}}（含{{.Detail}}）{{end}}后规则仍未通过测试：{{.Summary}}"
+pipeline.log_failed: "写运行记录失败：{{.Err}}"
+pipeline.missing_invalid: "没有可用的违规用例：请用 --bad 提供至少一个违规示例"
+pipeline.id_mismatch: '指定的规则 ID {{printf "%q" .Requested}} 与原规则 ID {{printf "%q" .Original}} 不匹配'
+pipeline.language_mismatch: '当前语言 {{printf "%q" .Requested}} 与原规则语言 {{printf "%q" .Original}} 不匹配'
+
+stages.invalid_example: "第 {{.Index}} 个违规示例无法解析：{{.Err}}"
+stages.valid_example: "第 {{.Index}} 个合规示例无法解析：{{.Err}}"
+stages.dump_ast: "导出用例 {{.Name}} 的语法树失败：{{.Err}}"
+stages.model_call: "{{.Stage}} 阶段调用模型失败：{{.Err}}"
+stages.model_output: "{{.Stage}} 阶段模型输出不合格：{{.Err}}"
+stages.json_parse: "JSON 解析失败：{{.Err}}"
+stages.json_trailing: "JSON 后面有多余内容"
+stages.unexpressible: "这条规范不能写成 AST 规则：{{.Reason}}"
+stages.invalid_meta: "规则元信息不合法：{{.Err}}"
+stages.empty_reason: "reason 不能为空"
+stages.invalid_verdict: 'verdict {{printf "%q" .Verdict}} 不合法'
+stages.invalid_rule_id: 'rule_id {{printf "%q" .ID}} 只能包含小写字母、数字和连字符，且以字母或数字开头'
+stages.invalid_severity: 'severity {{printf "%q" .Severity}} 不合法'
+stages.empty_message: "message 不能为空"
+stages.problem_separator: "；"
+stages.repair_requires_failure: "Repair 需要一次失败的校验结果"
+stages.empty_rule_body: "rule_body_yaml 不能为空"
+stages.invalid_expect: 'extra_cases[{{.Index}}].expect {{printf "%q" .Expect}} 不合法'
+stages.extra_limit:
+  other: "模型补充了 {{.Count}} 条用例，只保留前 {{.Limit}} 条"
+stages.discard_extra: "丢弃模型补充的第 {{.Index}} 条用例：{{.Err}}"
+stages.empty_cases: "cases 不能为空"
+stages.empty_code: "cases[{{.Index}}].code 不能为空"
+stages.discard_suggestion: "丢弃 AI 生成的用例「{{.Title}}」：{{.Err}}"
+
+# storage
+bundle.single_document: "只允许一份 YAML 文档"
+bundle.parse_file: "解析 {{.File}}：{{.Err}}"
+bundle.invalid_rule: "rule.yml：{{.Err}}"
+bundle.missing_rule: "rule.yml 缺少规则主体"
+bundle.test_id_mismatch: 'test.yml 的 ID {{printf "%q" .TestID}} 与 rule.yml 的 ID {{printf "%q" .RuleID}} 不一致'
+bundle.empty_spec: "spec.md 不能为空"
+bundle.empty_dir: "目录不能为空"
+bundle.invalid_dir: "{{.Path}} 不是普通目录"
+bundle.invalid_file: "{{.Path}} 不是普通文件"
+bundle.id_mismatch: '规则包 ID {{printf "%q" .ID}} 与预期的 {{printf "%q" .Expected}} 不一致'
+bundle.exists: "{{.Dir}}：{{.Err}}"
+bundle.unexpected_files: "{{.Dir}} 必须且只能包含 rule.yml、test.yml 和 spec.md"
+bundle.source_changed: "原规则包已变更"
+bundle.nested_copy: "不能在主规则包 {{.Dir}} 内保存额外副本"
+bundle.invalid_revision: "迭代不能更名或减少历史用例"
+bundle.invalid_case_list: "test.yml 的 {{.Group}} 不是可追加的用例列表"
+
+caseref.missing_prefix: "文件引用必须以 @ 开头"
+caseref.multiline: "一次只能引用一个文件，不能和代码混写"
+caseref.unclosed_quote: "路径缺少结尾的引号"
+caseref.missing_path: "@ 后面缺少文件路径"
+caseref.invalid_suffix: '无法识别路径后面的 {{printf "%q" .Suffix}}，行号请写成 #10 或 #10-20'
+caseref.reversed_range: "起始行 {{.Start}} 大于结束行 {{.End}}"
+caseref.invalid_line: '行号 {{printf "%q" .Line}} 不合法，行号从 1 开始，写成 #10 或 #10-20'
+caseref.not_found: "文件 {{.Path}} 不存在"
+caseref.directory: "{{.Path}} 是目录，请引用一个文件"
+caseref.too_large: "{{.Path}} 超过 {{.Limit}} KB，请用 #起-止 只引用相关的行"
+caseref.not_text: "{{.Path}} 不是文本文件"
+caseref.line_out_of_range:
+  other: "{{.Path}} 只有 {{.Count}} 行，没有第 {{.Start}} 行"
+caseref.range_out_of_range:
+  other: "{{.Path}} 只有 {{.Count}} 行，没有第 {{.Start}}-{{.End}} 行"
+
+draft.not_found: "草稿不存在"
+draft.corrupt_file: "草稿文件 {{.Path}} 已损坏：{{.Err}}"
+draft.read_dir: "读取草稿目录失败：{{.Err}}"
+draft.read_file: "读取草稿失败：{{.Err}}"
+draft.id_mismatch: '记录的规则名 {{printf "%q" .ID}} 与目录不一致'
+draft.create_dir: "创建草稿目录失败：{{.Err}}"
+draft.save_file: "保存草稿失败：{{.Err}}"
+draft.invalid_id: '无效的规则名 {{printf "%q" .ID}}'
+draft.open_dir: "打开草稿目录失败：{{.Err}}"
+draft.delete_file: "删除草稿失败：{{.Err}}"
+draft.quarantine_file: "隔离损坏的草稿失败：{{.Err}}"
+draft.test_id_mismatch: "规则和测试的 ID 不一致：{{.RuleID}} / {{.TestID}}"
+draft.read_source: "不能读取原规则包 {{.Dir}}：{{.Err}}"
+draft.source_changed: "原规则包 {{.Dir}} 已变化，停止迭代以保留外部修改；请核对后再处理旧草稿"
+
+home.executable_missing: "无法定位程序，已回退到用户配置目录。"
+home.shared_install: "程序安装在系统或共享目录，已回退到用户配置目录。"
+home.read_only: "安装目录不可写，已回退到用户配置目录。"
+home.legacy_data: "用户配置目录中有旧数据，未自动迁移。"
+home.config_missing: "找不到用户配置目录，请用环境变量 {{.Env}} 指定数据目录：{{.Err}}"
+
+rule.separator: "；"
+rule.invalid_id: '规则 ID {{printf "%q" .ID}} 只能包含小写字母、数字和连字符，且以字母或数字开头'
+rule.missing_language: "缺少 language"
+rule.invalid_severity: 'severity {{printf "%q" .Severity}} 必须是 error、warning、info、hint 之一'
+rule.missing_message: "缺少 message"
+rule.invalid_body_yaml: "规则主体不是合法 YAML：{{.Err}}"
+rule.body_mapping: "规则主体必须是一个 YAML 映射"
+rule.forbidden_field: "v0.1 不允许使用 {{.Field}}"
+rule.unexpected_field: "规则主体只能包含 rule、constraints、utils，出现了 {{.Field}}"
+rule.rule_mapping: "rule 必须是一个映射"
+rule.missing_rule: "缺少 rule"
+rule.invalid_source_yaml: "原规则不是合法 YAML：{{.Err}}"
+rule.single_document: "原规则只能包含一个 YAML 文档"
+rule.source_mapping: "原规则必须是一个 YAML 映射"
+rule.field_name: '原规则字段名 {{printf "%q" .Field}} 必须是字符串'
+rule.duplicate_field: '原规则字段 {{printf "%q" .Field}} 重复'
+rule.field_value: "原规则 {{.Field}} 必须是无锚点的字符串"
+rule.invalid_source: "原规则不合法：{{.Err}}"
+
+runlog.invalid_name: '无效的运行记录名称：{{printf "%q" .ID}} / {{printf "%q" .Action}}'
+runlog.create_dir: "创建运行记录目录失败：{{.Err}}"
+
+# engine
+astgrep.resolve_binary: '无法解析环境变量 {{.Env}} 指定的 ast-grep {{.Path}}：{{.Err}}'
+astgrep.not_found: '找不到 ast-grep：请安装 {{.MinVersion}} 或更高版本，或用环境变量 {{.Env}} 指定路径'
+astgrep.wrapper_script: '找到的 ast-grep 是 {{.Path}} 包装脚本，多行参数会被破坏：请把环境变量 {{.Env}} 指向原生的 ast-grep.exe'
+astgrep.run: '运行 ast-grep 失败：{{.Err}}'
+astgrep.invalid_version_output: '无法识别的版本输出：{{.Output}}'
+astgrep.invalid_version: '无法识别的版本号：{{.Version}}'
+astgrep.version_too_old: '{{.Version}} 低于最低要求 {{.MinVersion}}'
+astgrep.create_temp_dir: '创建临时目录失败：{{.Err}}'
+astgrep.parse_output: '解析 ast-grep 输出失败：{{.Err}}'
+astgrep.scan_failed: '扫描：ast-grep 退出码 {{.Code}}：{{.Detail}}'
+astgrep.dump_failed: '导出语法树：ast-grep 退出码 {{.Code}}：{{.Detail}}'
+astgrep.tool_failed: '{{.Op}}：ast-grep 退出码 {{.Code}}：{{.Detail}}'
+astgrep.rule_rejected: 'ast-grep 拒绝了这条规则：{{.Message}}'
+
+lang.unsupported: '不支持的语言 {{.ID}}，可选：{{.Available}}'
+lang.empty_snippet: '代码片段为空'
+lang.syntax_error: '{{.Language}} 语法错误：{{.Detail}}'
+lang.parse_completed: '补全后仍无法解析：{{.Err}}'
+
+llm.http_error: '模型服务返回 {{.Status}}：{{.Body}}'
+llm.request_failed: '请求模型服务失败：{{.Err}}'
+llm.read_response: '读取模型服务响应失败：{{.Err}}'
+llm.parse_response: '解析模型服务响应失败：{{.Err}}'
+llm.no_choices: '模型服务响应里没有 choices'
+llm.scripted_exhausted: 'Scripted：阶段 {{.Stage}} 没有更多预设响应'
+
+evalset.read_case: '读取用例 {{.Name}} 失败：{{.Err}}'
+evalset.missing_files: '缺少 spec.md 或 bad*.go'

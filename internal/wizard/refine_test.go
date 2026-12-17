@@ -1,15 +1,44 @@
 package wizard_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/bundle"
+	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/i18n"
+	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/wizard"
 )
+
+func TestRefinePassesLocaleToGenerator(t *testing.T) {
+	e := newEnv(t,
+		step{title: "下一步做什么", reply: "generate"},
+		step{title: "修复提示", err: ask.ErrCanceled},
+	)
+	dir := filepath.Join(e.w.BundlesDir, "example")
+	old := sampleResult("example", "original")
+	b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "Avoid x()"}
+	if err := b.Save(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	e.w.Generate = func(ctx context.Context, _ lang.Language, _ draft.Draft) (*draft.Result, error) {
+		if got := i18n.From(ctx).Tag(); got != "zh-CN" {
+			t.Fatalf("locale=%s", got)
+		}
+		_, err := e.w.AskRepairHint()
+		return nil, err
+	}
+	if err := e.w.Refine(t.Context(), dir); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	e.ask.done()
+}
 
 func TestRefinementResumePreservesOriginal(t *testing.T) {
 	e := newEnv(t,
@@ -105,7 +134,7 @@ func TestRefinementRejectsChangedSource(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte("外部修改"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.w.Refine(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "已变化") {
+	if err := e.w.Refine(t.Context(), dir); err == nil || !strings.Contains(e.w.Locale.Error(err), "已变化") {
 		t.Fatalf("原包被外部修改后必须停止：%v", err)
 	}
 	if readFile(t, filepath.Join(dir, "spec.md")) != "外部修改" {

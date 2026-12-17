@@ -33,7 +33,7 @@ func TestFindRejectsExtensionlessPathResolvingToShim(t *testing.T) {
 	}
 	t.Setenv(EnvBin, path)
 	_, err := Find()
-	if err == nil || !strings.Contains(err.Error(), "包装脚本") {
+	if err == nil || !strings.Contains(err.Error(), "wrapper script") {
 		t.Fatalf("err = %v", err)
 	}
 }

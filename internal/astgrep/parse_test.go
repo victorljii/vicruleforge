@@ -1,8 +1,12 @@
 package astgrep
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -19,8 +23,8 @@ func TestParseVersion(t *testing.T) {
 			t.Errorf("ParseVersion(%q) = %v, %v", tt.in, got, err)
 		}
 	}
-	if _, err := ParseVersion("garbage"); err == nil {
-		t.Error("无法解析的版本应当报错")
+	if _, err := ParseVersion("garbage\n"); err == nil || err.Error() != `unrecognized version output: "garbage\n"` {
+		t.Errorf("invalid output: %v", err)
 	}
 }
 
@@ -64,8 +68,10 @@ func TestParseStream(t *testing.T) {
 	if len(ms) != 1 || ms[0] != want {
 		t.Fatalf("got %+v", ms)
 	}
-	if _, err := ParseStream(strings.NewReader("not json\n")); err == nil {
-		t.Fatal("非 JSON 行应当报错")
+	_, err = ParseStream(strings.NewReader("not json\n"))
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) || err.Error() != "failed to parse ast-grep output: "+syntax.Error() {
+		t.Fatalf("invalid stream: %v", err)
 	}
 }
 
@@ -79,5 +85,27 @@ func TestRuleErrorDetail(t *testing.T) {
 	got := ruleErrorDetail(badKindStderr)
 	if got != "Fail to parse yaml as Rule. / Kind `for_stmt` is invalid." {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestLocalizedToolErrors(t *testing.T) {
+	zh, _ := i18n.Match("zh-CN")
+	exec := Exec{ExitCode: 4, Stderr: "  raw 错误 {{.Code}}\n"}
+	for _, tt := range []struct {
+		err error
+		en  string
+		zh  string
+	}{
+		{&ToolError{Op: "扫描", Exec: exec}, "scan: ast-grep exited with code 4: raw 错误 {{.Code}}", "扫描：ast-grep 退出码 4：raw 错误 {{.Code}}"},
+		{&ToolError{Op: "导出语法树", Exec: exec}, "dump syntax tree: ast-grep exited with code 4: raw 错误 {{.Code}}", "导出语法树：ast-grep 退出码 4：raw 错误 {{.Code}}"},
+		{&ToolError{Op: "custom", Exec: exec}, "custom: ast-grep exited with code 4: raw 错误 {{.Code}}", "custom：ast-grep 退出码 4：raw 错误 {{.Code}}"},
+		{&RuleError{Message: "bad 节点"}, "ast-grep rejected the rule: bad 节点", "ast-grep 拒绝了这条规则：bad 节点"},
+	} {
+		if got := tt.err.Error(); got != tt.en {
+			t.Errorf("Error() = %q, want %q", got, tt.en)
+		}
+		if got := zh.Error(tt.err); got != tt.zh {
+			t.Errorf("zh-CN = %q, want %q", got, tt.zh)
+		}
 	}
 }

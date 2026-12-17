@@ -3,10 +3,9 @@ package stages
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/prompts"
 )
@@ -44,8 +43,10 @@ func Synthesize(ctx context.Context, d *Deps, s *Session) error {
 			views = append(views, viewOf(c))
 		}
 	}
+	l := i18n.From(ctx)
 	prompt, err := prompts.Render("synthesize.tmpl", map[string]any{
-		"Lang": d.Lang.ID(), "Spec": s.Spec, "Triage": s.Triage,
+		"Locale": l.Tag(),
+		"Lang":   d.Lang.ID(), "Spec": s.Spec, "Triage": s.Triage,
 		"Hints": d.Lang.PromptHints(), "Cases": views,
 	})
 	if err != nil {
@@ -61,11 +62,11 @@ func Synthesize(ctx context.Context, d *Deps, s *Session) error {
 	var out synthesizeOutput
 	validate := func() error {
 		if strings.TrimSpace(out.RuleBodyYAML) == "" {
-			return errors.New("rule_body_yaml 不能为空")
+			return i18n.NewError("stages.empty_rule_body")
 		}
 		for i, c := range out.ExtraCases {
 			if c.Expect != ExpectInvalid && c.Expect != ExpectValid {
-				return fmt.Errorf("extra_cases[%d].expect %q 不合法", i, c.Expect)
+				return i18n.NewError("stages.invalid_expect", i18n.Data{"Index": i, "Expect": c.Expect})
 			}
 		}
 		return nil
@@ -76,13 +77,13 @@ func Synthesize(ctx context.Context, d *Deps, s *Session) error {
 	s.RuleBody, s.Rationale = out.RuleBodyYAML, out.Rationale
 	for i, ec := range out.ExtraCases {
 		if i >= maxExtraCases {
-			msg := fmt.Sprintf("模型补充了 %d 条用例，只保留前 %d 条", len(out.ExtraCases), maxExtraCases)
+			msg := l.T("stages.extra_limit", i18n.Data{"Count": len(out.ExtraCases), "Limit": maxExtraCases})
 			s.Warnings = append(s.Warnings, msg)
 			break
 		}
 		code, err := d.Lang.Normalize(ec.Code)
 		if err != nil {
-			s.Warnings = append(s.Warnings, fmt.Sprintf("丢弃模型补充的第 %d 条用例：%v", i+1, err))
+			s.Warnings = append(s.Warnings, l.T("stages.discard_extra", i18n.Data{"Index": i + 1, "Err": l.Error(err)}))
 			continue
 		}
 		s.AddCase(OriginModel, ec.Expect, code)

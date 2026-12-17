@@ -3,10 +3,10 @@ package jvm
 
 import (
 	_ "embed"
-	"errors"
-	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 //go:embed java.md
@@ -53,14 +53,14 @@ var memberModifier = regexp.MustCompile(`(?m)^      (?:private|protected|public|
 
 func (l Language) parse(src string) (string, error) {
 	if strings.TrimSpace(src) == "" {
-		return "", errors.New("代码片段为空")
+		return "", i18n.NewError("lang.empty_snippet")
 	}
 	tree, err := l.dump(l.id, src)
 	if err != nil {
 		return "", err
 	}
 	if problem := parseError.FindString(tree); problem != "" {
-		return "", fmt.Errorf("%s 语法错误：%s", l.id, strings.TrimSpace(problem))
+		return "", i18n.NewError("lang.syntax_error", i18n.Data{"Language": l.id, "Detail": strings.TrimSpace(problem)})
 	}
 	return tree, nil
 }
@@ -81,7 +81,7 @@ func (l Language) Normalize(snippet string) (string, error) {
 	wrapped := l.wrap(src, tree)
 	if wrapped != src {
 		if err := l.Check(wrapped); err != nil {
-			return "", fmt.Errorf("补全后仍无法解析：%w", err)
+			return "", i18n.Wrap(err, "lang.parse_completed")
 		}
 	}
 	return wrapped, nil

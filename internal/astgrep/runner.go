@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 const EnvBin = "VICRULEFORGE_ASTGREP"
@@ -32,30 +34,20 @@ type Runner struct {
 }
 
 func Find() (*Runner, error) {
-	if p := os.Getenv(EnvBin); p != "" {
-		resolved, err := exec.LookPath(p)
-		if err != nil {
-			return nil, fmt.Errorf("无法解析环境变量 %s 指定的 ast-grep %q：%w", EnvBin, p, err)
-		}
-		if isShim(resolved) {
-			return nil, fmt.Errorf(
-				"找到的 ast-grep 是 %s 包装脚本，多行参数会被破坏："+
-					"请把环境变量 VICRULEFORGE_ASTGREP 指向原生的 ast-grep.exe",
-				resolved,
-			)
-		}
-		return &Runner{Bin: resolved}, nil
+	configured := os.Getenv(EnvBin)
+	bin := configured
+	if bin == "" {
+		bin = "ast-grep"
 	}
-	p, err := exec.LookPath("ast-grep")
+	p, err := exec.LookPath(bin)
 	if err != nil {
-		return nil, fmt.Errorf("找不到 ast-grep：请安装 %s 或更高版本，或用环境变量 %s 指定路径", MinVersion, EnvBin)
+		if configured != "" {
+			return nil, i18n.Wrap(err, "astgrep.resolve_binary", i18n.Data{"Env": EnvBin, "Path": strconv.Quote(configured)})
+		}
+		return nil, i18n.NewError("astgrep.not_found", i18n.Data{"MinVersion": MinVersion, "Env": EnvBin})
 	}
 	if isShim(p) {
-		return nil, fmt.Errorf(
-			"找到的 ast-grep 是 %s 包装脚本，多行参数会被破坏："+
-				"请把环境变量 VICRULEFORGE_ASTGREP 指向原生的 ast-grep.exe",
-			p,
-		)
+		return nil, i18n.NewError("astgrep.wrapper_script", i18n.Data{"Path": p, "Env": EnvBin})
 	}
 	return &Runner{Bin: p}, nil
 }
@@ -91,7 +83,7 @@ func (r *Runner) exec(ctx context.Context, dir string, args ...string) (Exec, er
 		return e, ctx.Err()
 	}
 	if err != nil {
-		return e, fmt.Errorf("运行 ast-grep 失败：%w", err)
+		return e, i18n.Wrap(err, "astgrep.run")
 	}
 	return e, nil
 }

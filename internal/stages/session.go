@@ -4,8 +4,10 @@ package stages
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/rule"
@@ -52,9 +54,18 @@ type Attempt struct {
 	RuleYAML string    `json:"rule_yaml,omitempty"`
 	Problems []string  `json:"problems,omitempty"`
 	Failures []Failure `json:"failures,omitempty"`
+	// Problems 用于日志和修复提示；原始错误供展示时按目标语言重新渲染。
+	rejection error
 }
 
 func (a *Attempt) Passed() bool { return len(a.Problems) == 0 && len(a.Failures) == 0 }
+
+func (a *Attempt) ProblemSummary(l i18n.Locale) string {
+	if a.rejection != nil {
+		return l.Error(a.rejection)
+	}
+	return strings.Join(a.Problems, l.T("stages.problem_separator"))
+}
 
 type AstGrep interface {
 	DumpAST(ctx context.Context, langID, code string) (string, error)
@@ -68,15 +79,16 @@ type Deps struct {
 }
 
 type Session struct {
-	Spec      string
-	Meta      rule.Meta
-	Triage    TriageResult
-	Cases     []*Case
-	RuleBody  string
-	Rationale string
-	Attempts  []Attempt
-	WorkDir   string
-	Warnings  []string
+	Spec       string
+	Meta       rule.Meta
+	Triage     TriageResult
+	Cases      []*Case
+	RuleBody   string
+	Rationale  string
+	RepairHint string // 仅用于本次运行最后一次人工引导的修复，不属于规范。
+	Attempts   []Attempt
+	WorkDir    string
+	Warnings   []string
 }
 
 // AddCase 追加用例，名字形如 user-invalid-1，同来源同期望的用例依次编号。

@@ -7,9 +7,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 type chooseModel struct {
+	locale   i18n.Locale
 	title    string
 	choices  []ask.Choice
 	sel      int
@@ -51,7 +53,7 @@ func (m chooseModel) View() string {
 	case m.done:
 		return title + " " + answerStyle.Render(m.choices[m.sel].Label) + "\n"
 	case m.canceled:
-		return title + " " + hintStyle.Render("（已取消）") + "\n"
+		return title + " " + hintStyle.Render(m.locale.T("ui.canceled_marker")) + "\n"
 	}
 	var b strings.Builder
 	b.WriteString(title + "\n")
@@ -63,6 +65,6 @@ func (m chooseModel) View() string {
 			b.WriteString("    " + line + "\n")
 		}
 	}
-	b.WriteString(hintStyle.Render("  上下键选择，回车确认，也可以直接按数字") + "\n")
+	b.WriteString(hintStyle.Render("  "+m.locale.T("ui.choose_hint")) + "\n")
 	return b.String()
 }

@@ -5,11 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 type OpenAI struct {
@@ -39,12 +40,14 @@ type HTTPError struct {
 	Body   string
 }
 
-func (e *HTTPError) Error() string {
+func (e *HTTPError) Error() string { return e.Localize(i18n.Locale{}) }
+
+func (e *HTTPError) Localize(l i18n.Locale) string {
 	body := e.Body
 	if len(body) > 500 {
 		body = body[:500] + "…"
 	}
-	return fmt.Sprintf("模型服务返回 %d：%s", e.Status, body)
+	return l.T("llm.http_error", i18n.Data{"Status": e.Status, "Body": body})
 }
 
 type chatRequest struct {
@@ -142,12 +145,12 @@ func (c *OpenAI) post(ctx context.Context, payload []byte) (Response, error) {
 	hreq.Header.Set("Authorization", "Bearer "+c.APIKey)
 	hresp, err := c.HTTP.Do(hreq)
 	if err != nil {
-		return Response{}, fmt.Errorf("请求模型服务失败：%w", err)
+		return Response{}, i18n.Wrap(err, "llm.request_failed")
 	}
 	defer hresp.Body.Close()
 	data, err := io.ReadAll(hresp.Body)
 	if err != nil {
-		return Response{}, fmt.Errorf("读取模型服务响应失败：%w", err)
+		return Response{}, i18n.Wrap(err, "llm.read_response")
 	}
 	if hresp.StatusCode/100 != 2 {
 		body := string(data)
@@ -158,10 +161,10 @@ func (c *OpenAI) post(ctx context.Context, payload []byte) (Response, error) {
 	}
 	var cr chatResponse
 	if err := json.Unmarshal(data, &cr); err != nil {
-		return Response{}, fmt.Errorf("解析模型服务响应失败：%w", err)
+		return Response{}, i18n.Wrap(err, "llm.parse_response")
 	}
 	if len(cr.Choices) == 0 {
-		return Response{}, errors.New("模型服务响应里没有 choices")
+		return Response{}, i18n.NewError("llm.no_choices")
 	}
 	return Response{Content: stripFence(cr.Choices[0].Message.Content), Usage: cr.Usage}, nil
 }

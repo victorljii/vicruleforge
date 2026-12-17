@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/pipeline"
 	"github.com/victorljii/vicruleforge/internal/rule"
@@ -165,6 +166,89 @@ func TestRefineRejectsRegressionOnOldCase(t *testing.T) {
 	}
 }
 
+const duplicateHas = `{"rule_body_yaml":"rule:\n  kind: for_statement\n  has: {kind: block}\n  has: {kind: block}\n","rationale":"bad yaml"}`
+
+func TestRepairCorrectsRejectedRuleAfterLastRound(t *testing.T) {
+	sc := llm.NewScripted().Add("repair", duplicateHas, fixed)
+	var progress bytes.Buffer
+	p, log := newPipelineWithLog(t, sc, &progress)
+	zh, _ := i18n.Match("zh-CN")
+	res, err := p.Refine(i18n.With(t.Context(), zh), input(1), originalRule)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, &progress)
+	}
+	if len(sc.Requests) != 2 || res.Repairs != 2 || !strings.Contains(progress.String(), "规则纠错") {
+		t.Fatalf("应单独纠错一次：%s", &progress)
+	}
+	prompt := sc.Requests[1].Messages[0].Content
+	for _, want := range []string{"has", "user-valid-1", "func()", "Syntax tree:"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("纠错时丢失 %q：%s", want, prompt)
+		}
+	}
+	assertGlobCount(t, log.Dir(), "*-attempt.json", 3)
+	assertGlobCount(t, log.Dir(), "*-cases.json", 1)
+}
+
+func TestRepairCorrectionLimitIsPerRun(t *testing.T) {
+	const stillNoisy = `{"rule_body_yaml":"rule:\n  kind: defer_statement\n","rationale":"r"}`
+	sc := llm.NewScripted().Add("repair", duplicateHas, stillNoisy, duplicateHas, duplicateHas)
+	var progress bytes.Buffer
+	zh, _ := i18n.Match("zh-CN")
+	_, err := newPipeline(t, sc, &progress).Refine(i18n.With(t.Context(), zh), input(3), originalRule)
+	var exhausted *pipeline.RepairExhaustedError
+	if !errors.As(err, &exhausted) || len(exhausted.Last.Problems) == 0 || len(sc.Requests) != 4 {
+		t.Fatalf("应在两次纠错后停止：%v，调用 %d 次\n%s", err, len(sc.Requests), &progress)
+	}
+	if !strings.Contains(zh.Error(err), "纠错 2") {
+		t.Fatalf("错误信息缺少纠错轮数：%v", err)
+	}
+}
+
+func TestRepairHintContinuesSameSessionOnce(t *testing.T) {
+	const wrong = `{"rule_body_yaml":"rule:\n  kind: go_statement\n","rationale":"try a different kind"}`
+	const hint = "检查匿名函数的边界"
+	for _, tc := range []struct {
+		name, hint, reply string
+		limit, calls      int
+		pass              bool
+	}{
+		{"继续", hint, fixed, 1, 2, true},
+		{"不会反复询问", hint, wrong, 1, 2, false},
+		{"不重置纠错预算", hint, duplicateHas, 1, 2, false},
+		{"留空结束", "  ", fixed, 1, 1, false},
+		{"本地验证不询问", hint, fixed, 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := llm.NewScripted().Add("repair", wrong, tc.reply)
+			p, log := newPipelineWithLog(t, sc, &bytes.Buffer{})
+			asks := 0
+			p.RepairHint = func() (string, error) {
+				asks++
+				return tc.hint, nil
+			}
+			_, err := p.Refine(t.Context(), input(tc.limit), originalRule)
+			var exhausted *pipeline.RepairExhaustedError
+			if tc.pass != (err == nil) || (err != nil && !errors.As(err, &exhausted)) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if asks != tc.limit || len(sc.Requests) != tc.calls {
+				t.Fatalf("asks=%d, requests=%d", asks, len(sc.Requests))
+			}
+			if tc.calls == 2 {
+				prompt := sc.Requests[1].Messages[0].Content
+				for _, want := range []string{hint, "go_statement", "user-invalid-1", "user-valid-1"} {
+					if !strings.Contains(prompt, want) {
+						t.Errorf("继续修复缺少 %q", want)
+					}
+				}
+			}
+			assertGlobCount(t, log.Dir(), "*-cases.json", 1)
+			assertGlobCount(t, log.Dir(), "*-attempt.json", tc.calls+1)
+		})
+	}
+}
+
 func TestRefineRejectsIncompatibleOriginalBeforeRepair(t *testing.T) {
 	for _, tt := range []struct {
 		name, original string
@@ -185,8 +269,9 @@ func TestRefineRejectsIncompatibleOriginalBeforeRepair(t *testing.T) {
 			sc := llm.NewScripted()
 			in := input(1)
 			in.Overrides = tt.overrides
-			_, err := newPipeline(t, sc, &bytes.Buffer{}).Refine(t.Context(), in, tt.original)
-			if err == nil || !strings.Contains(err.Error(), tt.want) || len(sc.Requests) != 0 {
+			zh, _ := i18n.Match("zh-CN")
+			_, err := newPipeline(t, sc, &bytes.Buffer{}).Refine(i18n.With(t.Context(), zh), in, tt.original)
+			if err == nil || !strings.Contains(zh.Error(err), tt.want) || len(sc.Requests) != 0 {
 				t.Fatalf("err = %v, want %q, requests = %d", err, tt.want, len(sc.Requests))
 			}
 		})

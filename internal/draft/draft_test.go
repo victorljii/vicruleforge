@@ -1,12 +1,14 @@
 package draft_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 func sample() *draft.Draft {
@@ -50,11 +52,30 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 
 func TestLoadMissing(t *testing.T) {
 	s := draft.Store{Dir: t.TempDir()}
-	if _, err := s.Load("nope"); !errors.Is(err, draft.ErrNotFound) {
+	if _, err := s.Load("nope"); !errors.Is(err, draft.ErrNotFound) || err.Error() != "draft not found" {
 		t.Fatalf("err = %v", err)
 	}
 	if s.Exists("nope") {
 		t.Fatal("Exists 应当为 false")
+	}
+}
+
+func TestCorruptDraftID(t *testing.T) {
+	s := draft.Store{Dir: t.TempDir()}
+	p := s.Path("demo")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"id":"另一个"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Load("demo")
+	zh, _ := i18n.Match("zh-CN")
+	var ce *draft.CorruptError
+	if !errors.As(err, &ce) || errors.Unwrap(err) != ce.Err ||
+		zh.Error(err) != "草稿文件 "+p+` 已损坏：记录的规则名 "另一个" 与目录不一致` ||
+		err.Error() != "corrupt draft file "+p+`: stored rule name "另一个" does not match the directory` {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -69,8 +90,13 @@ func TestCorruptDraftIsQuarantined(t *testing.T) {
 	}
 	_, err := s.Load("bad")
 	var ce *draft.CorruptError
-	if !errors.As(err, &ce) || ce.Path != p {
+	var syntax *json.SyntaxError
+	if !errors.As(err, &ce) || ce.Path != p || !errors.As(err, &syntax) {
 		t.Fatalf("err = %v", err)
+	}
+	zh, _ := i18n.Match("zh-CN")
+	if got := zh.Error(err); got != "草稿文件 "+p+" 已损坏："+syntax.Error() {
+		t.Fatalf("Chinese diagnostic = %q", got)
 	}
 	bak, err := s.Quarantine("bad")
 	if err != nil || bak != p+".bak" {

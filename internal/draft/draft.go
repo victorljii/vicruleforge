@@ -4,12 +4,12 @@ package draft
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
@@ -22,7 +22,7 @@ const (
 	SourceAI = "ai"
 )
 
-var ErrNotFound = errors.New("草稿不存在")
+var ErrNotFound = i18n.NewError("draft.not_found")
 
 // CorruptError 表示草稿文件存在但内容无法使用。
 type CorruptError struct {
@@ -31,7 +31,11 @@ type CorruptError struct {
 }
 
 func (e *CorruptError) Error() string {
-	return fmt.Sprintf("草稿文件 %s 已损坏：%v", e.Path, e.Err)
+	return e.Localize(i18n.Locale{})
+}
+
+func (e *CorruptError) Localize(l i18n.Locale) string {
+	return l.T("draft.corrupt_file", i18n.Data{"Path": e.Path, "Err": l.Error(e.Err)})
 }
 
 func (e *CorruptError) Unwrap() error { return e.Err }
@@ -119,7 +123,7 @@ func (s Store) List() ([]Entry, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读取草稿目录失败：%w", err)
+		return nil, i18n.Wrap(err, "draft.read_dir")
 	}
 	var entries []Entry
 	for _, dir := range dirs {
@@ -158,14 +162,14 @@ func (s Store) Load(id string) (*Draft, error) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("读取草稿失败：%w", err)
+		return nil, i18n.Wrap(err, "draft.read_file")
 	}
 	var d Draft
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, &CorruptError{Path: p, Err: err}
 	}
 	if d.ID != id {
-		return nil, &CorruptError{Path: p, Err: fmt.Errorf("记录的规则名 %q 与目录不一致", d.ID)}
+		return nil, &CorruptError{Path: p, Err: i18n.NewError("draft.id_mismatch", i18n.Data{"ID": d.ID})}
 	}
 	return &d, nil
 }
@@ -174,7 +178,7 @@ func (s Store) Load(id string) (*Draft, error) {
 func (s Store) Save(d *Draft) error {
 	p := s.Path(d.ID)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return fmt.Errorf("创建草稿目录失败：%w", err)
+		return i18n.Wrap(err, "draft.create_dir")
 	}
 	d.UpdatedAt = time.Now()
 	data, err := json.MarshalIndent(d, "", "  ")
@@ -183,17 +187,17 @@ func (s Store) Save(d *Draft) error {
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(p), "draft-*.tmp")
 	if err != nil {
-		return fmt.Errorf("保存草稿失败：%w", err)
+		return i18n.Wrap(err, "draft.save_file")
 	}
 	_, werr := tmp.Write(data)
 	cerr := tmp.Close()
 	if err := errors.Join(werr, cerr); err != nil {
 		os.Remove(tmp.Name())
-		return fmt.Errorf("保存草稿失败：%w", err)
+		return i18n.Wrap(err, "draft.save_file")
 	}
 	if err := os.Rename(tmp.Name(), p); err != nil {
 		os.Remove(tmp.Name())
-		return fmt.Errorf("保存草稿失败：%w", err)
+		return i18n.Wrap(err, "draft.save_file")
 	}
 	return nil
 }
@@ -201,14 +205,14 @@ func (s Store) Save(d *Draft) error {
 // Delete 只删除当前草稿，保留隔离的备份及其他文件。
 func (s Store) Delete(id string) error {
 	if !rule.ValidID(id) {
-		return fmt.Errorf("无效的规则名 %q", id)
+		return i18n.NewError("draft.invalid_id", i18n.Data{"ID": id})
 	}
 	root, err := os.OpenRoot(s.Dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("打开草稿目录失败：%w", err)
+		return i18n.Wrap(err, "draft.open_dir")
 	}
 	defer root.Close()
 	err = root.Remove(filepath.Join(id, "draft.json"))
@@ -216,7 +220,7 @@ func (s Store) Delete(id string) error {
 		return ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("删除草稿失败：%w", err)
+		return i18n.Wrap(err, "draft.delete_file")
 	}
 	_ = root.Remove(id) // 仅尝试清理空目录。
 	return nil
@@ -227,7 +231,7 @@ func (s Store) Quarantine(id string) (string, error) {
 	p := s.Path(id)
 	bak := p + ".bak"
 	if err := os.Rename(p, bak); err != nil {
-		return "", fmt.Errorf("隔离损坏的草稿失败：%w", err)
+		return "", i18n.Wrap(err, "draft.quarantine_file")
 	}
 	return bak, nil
 }

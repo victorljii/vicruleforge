@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // MaxBytes 是被引用文件的大小上限，过大的文件既无法有效校验，也会浪费模型上下文。
@@ -30,17 +32,17 @@ func IsRef(s string) bool {
 func Parse(s string) (Ref, error) {
 	s = strings.TrimSpace(s)
 	if !strings.HasPrefix(s, "@") {
-		return Ref{}, errors.New("文件引用必须以 @ 开头")
+		return Ref{}, i18n.NewError("caseref.missing_prefix")
 	}
 	if strings.ContainsAny(s, "\r\n") {
-		return Ref{}, errors.New("一次只能引用一个文件，不能和代码混写")
+		return Ref{}, i18n.NewError("caseref.multiline")
 	}
 	rest := s[1:]
 	var path, tail string
 	if strings.HasPrefix(rest, `"`) {
 		end := strings.Index(rest[1:], `"`)
 		if end < 0 {
-			return Ref{}, errors.New("路径缺少结尾的引号")
+			return Ref{}, i18n.NewError("caseref.unclosed_quote")
 		}
 		path, tail = rest[1:end+1], rest[end+2:]
 	} else if i := strings.Index(rest, "#"); i >= 0 {
@@ -50,14 +52,14 @@ func Parse(s string) (Ref, error) {
 	}
 	path = strings.ReplaceAll(path, `\`, "/")
 	if path == "" {
-		return Ref{}, errors.New("@ 后面缺少文件路径")
+		return Ref{}, i18n.NewError("caseref.missing_path")
 	}
 	r := Ref{Path: path}
 	if tail == "" {
 		return r, nil
 	}
 	if !strings.HasPrefix(tail, "#") {
-		return Ref{}, fmt.Errorf("无法识别路径后面的 %q，行号请写成 #10 或 #10-20", tail)
+		return Ref{}, i18n.NewError("caseref.invalid_suffix", i18n.Data{"Suffix": tail})
 	}
 	start, end, err := parseLines(tail[1:])
 	if err != nil {
@@ -80,7 +82,7 @@ func parseLines(s string) (int, int, error) {
 		}
 	}
 	if start > end {
-		return 0, 0, fmt.Errorf("起始行 %d 大于结束行 %d", start, end)
+		return 0, 0, i18n.NewError("caseref.reversed_range", i18n.Data{"Start": start, "End": end})
 	}
 	return start, end, nil
 }
@@ -88,7 +90,7 @@ func parseLines(s string) (int, int, error) {
 func lineNumber(s string) (int, error) {
 	n, err := strconv.Atoi(strings.TrimPrefix(s, "L"))
 	if err != nil || n < 1 {
-		return 0, fmt.Errorf("行号 %q 不合法，行号从 1 开始，写成 #10 或 #10-20", s)
+		return 0, i18n.NewError("caseref.invalid_line", i18n.Data{"Line": s})
 	}
 	return n, nil
 }
@@ -116,23 +118,23 @@ func Read(base string, r Ref) (string, error) {
 	}
 	info, err := os.Stat(p)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("文件 %s 不存在", r.Path)
+		return "", i18n.NewError("caseref.not_found", i18n.Data{"Path": r.Path})
 	}
 	if err != nil {
 		return "", err
 	}
 	if info.IsDir() {
-		return "", fmt.Errorf("%s 是目录，请引用一个文件", r.Path)
+		return "", i18n.NewError("caseref.directory", i18n.Data{"Path": r.Path})
 	}
 	if info.Size() > MaxBytes {
-		return "", fmt.Errorf("%s 超过 256 KB，请用 #起-止 只引用相关的行", r.Path)
+		return "", i18n.NewError("caseref.too_large", i18n.Data{"Path": r.Path, "Limit": MaxBytes / 1024})
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return "", err
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
-		return "", fmt.Errorf("%s 不是文本文件", r.Path)
+		return "", i18n.NewError("caseref.not_text", i18n.Data{"Path": r.Path})
 	}
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
@@ -140,11 +142,12 @@ func Read(base string, r Ref) (string, error) {
 		return strings.Join(lines, "\n") + "\n", nil
 	}
 	if r.End > len(lines) {
-		want := fmt.Sprintf("第 %d 行", r.Start)
-		if r.End != r.Start {
-			want = fmt.Sprintf("第 %d-%d 行", r.Start, r.End)
+		data := i18n.Data{"Path": r.Path, "Count": len(lines), "Start": r.Start}
+		if r.End == r.Start {
+			return "", i18n.NewError("caseref.line_out_of_range", data)
 		}
-		return "", fmt.Errorf("%s 只有 %d 行，没有%s", r.Path, len(lines), want)
+		data["End"] = r.End
+		return "", i18n.NewError("caseref.range_out_of_range", data)
 	}
 	return strings.Join(lines[r.Start-1:r.End], "\n") + "\n", nil
 }

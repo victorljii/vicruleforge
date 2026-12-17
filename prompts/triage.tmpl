@@ -21,9 +21,9 @@ Compliant example:
 {{end}}
 Return JSON with:
 - verdict: "expressible", "partial" or "unexpressible"
-- reason: one or two sentences explaining the verdict
-- limitations: what the rule will miss or over-report; an empty list when there is nothing
+- reason: in {{.Locale}}, explain the verdict in one or two sentences
+- limitations: in {{.Locale}}, list what the rule will miss or over-report; an empty list when there is nothing
 - rule_id: kebab-case id using lowercase letters, digits and hyphens, at most 40 characters
 - severity: "error", "warning", "info" or "hint"
-- message: one sentence shown to developers when the rule fires, written in the same language
-  as the convention
+- message: in the same language as the convention, write one sentence shown to developers
+  when the rule fires, even if the explanation language is different

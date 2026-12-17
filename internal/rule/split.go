@@ -1,11 +1,12 @@
 package rule
 
 import (
-	"fmt"
 	"io"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // Split 将 Assemble 支持的单条规则拆为元信息和主体。未知字段必须在修复前拒绝，
@@ -14,14 +15,14 @@ func Split(src string) (Meta, string, error) {
 	dec := yaml.NewDecoder(strings.NewReader(src))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return Meta{}, "", fmt.Errorf("原规则不是合法 YAML：%w", err)
+		return Meta{}, "", i18n.Wrap(err, "rule.invalid_source_yaml")
 	}
 	if err := dec.Decode(&yaml.Node{}); err != io.EOF {
-		return Meta{}, "", fmt.Errorf("原规则只能包含一个 YAML 文档")
+		return Meta{}, "", i18n.NewError("rule.single_document")
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode || root.ShortTag() != "!!map" {
-		return Meta{}, "", fmt.Errorf("原规则必须是一个 YAML 映射")
+		return Meta{}, "", i18n.NewError("rule.source_mapping")
 	}
 
 	var meta Meta
@@ -33,15 +34,15 @@ func Split(src string) (Meta, string, error) {
 	for i := 0; i < len(root.Content); i += 2 {
 		k, v := root.Content[i], root.Content[i+1]
 		if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" {
-			return Meta{}, "", fmt.Errorf("原规则字段名 %q 必须是字符串", k.Value)
+			return Meta{}, "", i18n.NewError("rule.field_name", i18n.Data{"Field": k.Value})
 		}
 		if seen[k.Value] {
-			return Meta{}, "", fmt.Errorf("原规则字段 %q 重复", k.Value)
+			return Meta{}, "", i18n.NewError("rule.duplicate_field", i18n.Data{"Field": k.Value})
 		}
 		seen[k.Value] = true
 		if dst := fields[k.Value]; dst != nil {
 			if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!str" || v.Anchor != "" {
-				return Meta{}, "", fmt.Errorf("原规则 %s 必须是无锚点的字符串", k.Value)
+				return Meta{}, "", i18n.NewError("rule.field_value", i18n.Data{"Field": k.Value})
 			}
 			*dst = v.Value
 		} else {
@@ -49,7 +50,7 @@ func Split(src string) (Meta, string, error) {
 		}
 	}
 	if problems := append(meta.Validate(), bodyProblems(body)...); len(problems) > 0 {
-		return Meta{}, "", fmt.Errorf("原规则不合法：%w", problems)
+		return Meta{}, "", i18n.Wrap(problems, "rule.invalid_source")
 	}
 	text, err := encode(body)
 	return meta, text, err

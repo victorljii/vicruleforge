@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/stages"
 )
@@ -30,7 +31,8 @@ func TestPrepareNormalizesAndNamesCases(t *testing.T) {
 func TestPrepareRejectsBrokenExample(t *testing.T) {
 	d := &stages.Deps{Lang: golang.New()}
 	err := stages.Prepare(d, &stages.Session{}, nil, []string{"func f( {"})
-	if err == nil || !strings.Contains(err.Error(), "第 1 个合规示例") {
+	zh, _ := i18n.Match("zh-CN")
+	if err == nil || !strings.Contains(zh.Error(err), "第 1 个合规示例") || !strings.Contains(err.Error(), "compliant example 1") {
 		t.Fatalf("err = %v", err)
 	}
 }

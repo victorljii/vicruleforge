@@ -3,11 +3,12 @@ package rule
 
 import (
 	"bytes"
-	"fmt"
 	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 type Meta struct {
@@ -17,9 +18,19 @@ type Meta struct {
 	Message  string
 }
 
-type Problems []string
+// Problems 在展示前保留每条校验错误的参数和原因链。
+type Problems []error
 
-func (p Problems) Error() string { return strings.Join(p, "；") }
+func (p Problems) Unwrap() []error { return p }
+func (p Problems) Error() string   { return p.Localize(i18n.Locale{}) }
+
+func (p Problems) Localize(l i18n.Locale) string {
+	messages := make([]string, len(p))
+	for i, item := range p {
+		messages[i] = l.Error(item)
+	}
+	return strings.Join(messages, l.T("rule.separator"))
+}
 
 var (
 	idPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -35,16 +46,16 @@ func ValidSeverity(s string) bool { return severities[s] }
 func (m Meta) Validate() Problems {
 	var p Problems
 	if !ValidID(m.ID) {
-		p = append(p, fmt.Sprintf("规则 ID %q 只能包含小写字母、数字和连字符，且以字母或数字开头", m.ID))
+		p = append(p, i18n.NewError("rule.invalid_id", i18n.Data{"ID": m.ID}))
 	}
 	if m.Language == "" {
-		p = append(p, "缺少 language")
+		p = append(p, i18n.NewError("rule.missing_language"))
 	}
 	if !ValidSeverity(m.Severity) {
-		p = append(p, fmt.Sprintf("severity %q 必须是 error、warning、info、hint 之一", m.Severity))
+		p = append(p, i18n.NewError("rule.invalid_severity", i18n.Data{"Severity": m.Severity}))
 	}
 	if strings.TrimSpace(m.Message) == "" {
-		p = append(p, "缺少 message")
+		p = append(p, i18n.NewError("rule.missing_message"))
 	}
 	return p
 }
@@ -54,10 +65,10 @@ func Assemble(meta Meta, body string) (string, error) {
 	problems := meta.Validate()
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(body), &doc); err != nil {
-		return "", append(problems, "规则主体不是合法 YAML："+err.Error())
+		return "", append(problems, i18n.Wrap(err, "rule.invalid_body_yaml"))
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return "", append(problems, "规则主体必须是一个 YAML 映射")
+		return "", append(problems, i18n.NewError("rule.body_mapping"))
 	}
 	m := doc.Content[0]
 	if problems = append(problems, bodyProblems(m)...); len(problems) > 0 {
@@ -81,18 +92,18 @@ func bodyProblems(m *yaml.Node) Problems {
 		k, v := m.Content[i].Value, m.Content[i+1]
 		switch {
 		case forbiddenKeys[k]:
-			problems = append(problems, fmt.Sprintf("v0.1 不允许使用 %s", k))
+			problems = append(problems, i18n.NewError("rule.forbidden_field", i18n.Data{"Field": k}))
 		case !bodyKeys[k]:
-			problems = append(problems, fmt.Sprintf("规则主体只能包含 rule、constraints、utils，出现了 %s", k))
+			problems = append(problems, i18n.NewError("rule.unexpected_field", i18n.Data{"Field": k}))
 		case k == "rule":
 			hasRule = true
 			if v.Kind != yaml.MappingNode {
-				problems = append(problems, "rule 必须是一个映射")
+				problems = append(problems, i18n.NewError("rule.rule_mapping"))
 			}
 		}
 	}
 	if !hasRule {
-		problems = append(problems, "缺少 rule")
+		problems = append(problems, i18n.NewError("rule.missing_rule"))
 	}
 	return problems
 }

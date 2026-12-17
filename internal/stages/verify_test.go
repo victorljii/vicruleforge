@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/rule"
 	"github.com/victorljii/vicruleforge/internal/stages"
@@ -60,11 +61,12 @@ func TestVerifyReportsAssembleProblemsWithoutScanning(t *testing.T) {
 func TestVerifyTurnsRuleErrorIntoProblem(t *testing.T) {
 	ag := &fakeAstGrep{err: &astgrep.RuleError{Message: "Kind `x` is invalid."}}
 	d := &stages.Deps{Lang: golang.New(), AstGrep: ag}
-	a, err := stages.Verify(context.Background(), d, newSession(t, "rule:\n  kind: x\n"))
+	zh, _ := i18n.Match("zh-CN")
+	a, err := stages.Verify(i18n.With(t.Context(), zh), d, newSession(t, "rule:\n  kind: x\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(a.Problems) != 1 || !strings.Contains(a.Problems[0], "Kind `x` is invalid.") {
+	if len(a.Problems) != 1 || !strings.Contains(a.Problems[0], "Kind `x` is invalid.") || a.Problems[0] != zh.Error(ag.err) {
 		t.Fatalf("problems = %v", a.Problems)
 	}
 }

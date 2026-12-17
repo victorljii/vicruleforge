@@ -2,8 +2,10 @@
 package lang
 
 import (
-	"fmt"
 	"sort"
+	"strconv"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // DefaultID 是新建规则和读取旧版无语言草稿时的默认语言。
@@ -37,7 +39,7 @@ func NewRegistry(langs ...Language) *Registry {
 func (r *Registry) Get(id string) (Language, error) {
 	l, ok := r.langs[id]
 	if !ok {
-		return nil, fmt.Errorf("不支持的语言 %q，可选：%v", id, r.IDs())
+		return nil, i18n.NewError("lang.unsupported", i18n.Data{"ID": strconv.Quote(id), "Available": r.IDs()})
 	}
 	return l, nil
 }

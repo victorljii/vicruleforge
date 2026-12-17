@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/pipeline"
@@ -59,7 +60,8 @@ func input(maxRepair int) pipeline.Input {
 func TestRunRepairsUntilPass(t *testing.T) {
 	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", tooBroad).Add("repair", fixed)
 	var progress bytes.Buffer
-	res, err := newPipeline(t, sc, &progress).Run(context.Background(), input(3))
+	zh, _ := i18n.Match("zh-CN")
+	res, err := newPipeline(t, sc, &progress).Run(i18n.With(t.Context(), zh), input(3))
 	if err != nil {
 		t.Fatalf("%v\n进度：\n%s", err, progress.String())
 	}
@@ -78,10 +80,56 @@ func TestRunRepairsUntilPass(t *testing.T) {
 
 func TestRunStopsWhenRepairsExhausted(t *testing.T) {
 	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", tooBroad)
-	_, err := newPipeline(t, sc, &bytes.Buffer{}).Run(context.Background(), input(0))
+	var progress bytes.Buffer
+	_, err := newPipeline(t, sc, &progress).Run(context.Background(), input(0))
 	var re *pipeline.RepairExhaustedError
 	if !errors.As(err, &re) || re.Rounds != 0 || len(re.Last.Failures) != 1 {
 		t.Fatalf("err = %v", err)
+	}
+	for _, want := range []string{"Triage", "Generating rule no-defer-in-loop", "False positives: 1"} {
+		if !strings.Contains(progress.String(), want) {
+			t.Errorf("missing %q in %s", want, &progress)
+		}
+	}
+	if !strings.Contains(err.Error(), "0 repair rounds") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRepairExhaustedIncludesCorrectionAndHint(t *testing.T) {
+	zh, _ := i18n.Match("zh-CN")
+	for _, tc := range []struct {
+		rounds, corrections int
+		guided              bool
+		english, chinese    string
+	}{
+		{1, 0, true, "1 repair round (including 1 guided repair)", "修复 1 轮（含人工提示 1 轮）"},
+		{2, 2, false, "2 repair rounds (including 2 rule corrections)", "修复 2 轮（含规则纠错 2 轮）"},
+		{3, 1, true, "3 repair rounds (including 1 rule correction and 1 guided repair)", "修复 3 轮（含规则纠错 1 轮、人工提示 1 轮）"},
+	} {
+		e := &pipeline.RepairExhaustedError{
+			Rounds: tc.rounds, Corrections: tc.corrections, Guided: tc.guided,
+			Last: stages.Attempt{Problems: []string{"external error"}},
+		}
+		if !strings.Contains(e.Error(), tc.english) || !strings.Contains(zh.Error(e), tc.chinese) ||
+			!strings.Contains(e.Error(), "external error") || !strings.Contains(zh.Error(e), "external error") {
+			t.Errorf("en = %q, zh = %q", e.Error(), zh.Error(e))
+		}
+	}
+}
+
+func TestRepairExhaustedRelocalizesRuleProblems(t *testing.T) {
+	const invalid = `{"rule_body_yaml":"fix: x\n","rationale":"r","extra_cases":[]}`
+	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", invalid)
+	zh, _ := i18n.Match("zh-CN")
+	var progress bytes.Buffer
+	_, err := newPipeline(t, sc, &progress).Run(i18n.With(t.Context(), zh), input(0))
+	var e *pipeline.RepairExhaustedError
+	if !errors.As(err, &e) || len(e.Last.Problems) != 2 || !strings.Contains(progress.String(), "缺少 rule") {
+		t.Fatalf("err = %v, progress = %s", err, &progress)
+	}
+	if !strings.Contains(zh.Error(e), "缺少 rule") || !strings.Contains(e.Error(), "missing rule") {
+		t.Fatalf("en = %q, zh = %q", e.Error(), zh.Error(e))
 	}
 }
 
@@ -90,8 +138,9 @@ func TestRunRequiresViolatingCase(t *testing.T) {
 	in := pipeline.Input{
 		Spec: "for 循环体里禁止直接 defer", Good: []string{goodExample}, MaxRepair: 3,
 	}
-	_, err := newPipeline(t, sc, &bytes.Buffer{}).Run(context.Background(), in)
-	if err == nil || !strings.Contains(err.Error(), "没有可用的违规用例") {
+	zh, _ := i18n.Match("zh-CN")
+	_, err := newPipeline(t, sc, &bytes.Buffer{}).Run(i18n.With(t.Context(), zh), in)
+	if err == nil || !strings.Contains(zh.Error(err), "没有可用的违规用例") {
 		t.Fatalf("err = %v", err)
 	}
 	for _, req := range sc.Requests {
@@ -118,7 +167,8 @@ func TestRunLogSuccessArtifacts(t *testing.T) {
 func TestRunLogFailureOnRepairExhausted(t *testing.T) {
 	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", tooBroad)
 	p, lg := newPipelineWithLog(t, sc, &bytes.Buffer{})
-	_, err := p.Run(context.Background(), input(0))
+	zh, _ := i18n.Match("zh-CN")
+	_, err := p.Run(i18n.With(t.Context(), zh), input(0))
 	if err == nil {
 		t.Fatal("expected error")
 	}

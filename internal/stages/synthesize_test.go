@@ -1,10 +1,10 @@
 package stages_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/stages"
@@ -20,7 +20,8 @@ func TestSynthesize(t *testing.T) {
 	s := triageSession()
 	s.Cases[0].AST = "source_file (0,0)-(2,12)\n"
 	s.Triage = stages.TriageResult{Verdict: "partial", Reason: "r", Limitations: []string{"看不到类型"}}
-	if err := stages.Synthesize(context.Background(), d, s); err != nil {
+	zh, _ := i18n.Match("zh-CN")
+	if err := stages.Synthesize(i18n.With(t.Context(), zh), d, s); err != nil {
 		t.Fatal(err)
 	}
 	if s.RuleBody != "rule:\n  kind: defer_statement\n" || s.Rationale != "r" {

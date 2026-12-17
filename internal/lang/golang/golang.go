@@ -3,11 +3,11 @@ package golang
 
 import (
 	_ "embed"
-	"errors"
-	"fmt"
 	"go/parser"
 	"go/token"
 	"strings"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 //go:embed hints.md
@@ -33,7 +33,7 @@ func (Go) Check(src string) error {
 func (g Go) Normalize(snippet string) (string, error) {
 	s := strings.TrimSpace(strings.ReplaceAll(snippet, "\r\n", "\n"))
 	if s == "" {
-		return "", errors.New("代码片段为空")
+		return "", i18n.NewError("lang.empty_snippet")
 	}
 	candidates := []string{
 		s + "\n",
@@ -46,5 +46,5 @@ func (g Go) Normalize(snippet string) (string, error) {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("补全后仍无法解析：%w", err)
+	return "", i18n.Wrap(err, "lang.parse_completed")
 }

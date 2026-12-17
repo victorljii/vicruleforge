@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -81,8 +82,30 @@ func TestLoadLLMConfigErrors(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	_, err := loadLLMConfig("", noFiles(t), env(map[string]string{"OPENAI_API_KEY": "k"}))
-	if err == nil || !strings.Contains(err.Error(), "模型") {
+	if err == nil || !strings.Contains(err.Error(), "No model specified") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestConfigLocaleDiagnostics(t *testing.T) {
+	store := tempDrafts(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("VICRULEFORGE_MODEL", "")
+	for _, tt := range []struct {
+		locale, key, want string
+	}{
+		{"en", "", "API key not set"},
+		{"zh-CN", "", "未设置 API key"},
+		{"en", "test", "No model specified"},
+		{"zh-CN", "test", "未指定模型"},
+	} {
+		t.Setenv("OPENAI_API_KEY", tt.key)
+		var out, stderr bytes.Buffer
+		code := run([]string{"new", "example", "--spec", "avoid x", "--yes", "--locale", tt.locale}, &out, &stderr)
+		if code != exitError || out.Len() != 0 || !strings.Contains(stderr.String(), tt.want) ||
+			!strings.Contains(stderr.String(), configFileName) || !strings.Contains(stderr.String(), filepath.Join(filepath.Dir(store.Dir), homeConfigFileName)) {
+			t.Errorf("%s：退出码 %d，缺少 %q 或配置路径：%s %s", tt.locale, code, tt.want, &out, &stderr)
+		}
 	}
 }
 

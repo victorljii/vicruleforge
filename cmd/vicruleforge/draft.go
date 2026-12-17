@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/rule"
 	"github.com/victorljii/vicruleforge/internal/tui"
@@ -19,11 +22,11 @@ func draftStore(dataDir string) draft.Store {
 	return draft.Store{Dir: filepath.Join(dataDir, "drafts")}
 }
 
-func newDraftCmd(stdout, stderr io.Writer) *cobra.Command {
-	cmd := &cobra.Command{Use: "draft", Short: "管理本地规则草稿"}
+func newDraftCmd(stdout, stderr io.Writer, l i18n.Locale) *cobra.Command {
+	cmd := &cobra.Command{Use: "draft", Short: l.T("cmd.draft.short")}
 	var store draft.Store
-	cmd.PersistentPreRunE = func(*cobra.Command, []string) error {
-		layout, err := resolveHome(stderr)
+	cmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		layout, err := resolveHome(stderr, i18n.From(cmd.Context()))
 		if err != nil {
 			return err
 		}
@@ -32,41 +35,42 @@ func newDraftCmd(stdout, stderr io.Writer) *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "list",
-		Short: "按最近更新时间列出草稿",
+		Short: l.T("cmd.draft.list.short"),
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			return listDrafts(store, stdout)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return listDrafts(store, stdout, i18n.From(cmd.Context()))
 		},
 	})
 	var yes bool
 	del := &cobra.Command{
-		Use:   "delete <规则名>",
-		Short: "删除指定的本地草稿，不影响已导出的规则",
+		Use:   "delete " + l.T("cmd.rule_name"),
+		Short: l.T("cmd.draft.delete.short"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			prompt := tui.Terminal{In: cmd.InOrStdin(), Out: stderr}
-			return deleteDraft(store, args[0], yes, prompt, stdout)
+			locale := i18n.From(cmd.Context())
+			prompt := tui.Terminal{In: cmd.InOrStdin(), Out: stderr, Locale: locale}
+			return deleteDraft(store, args[0], yes, prompt, stdout, locale)
 		},
 	}
-	del.Flags().BoolVar(&yes, "yes", false, "跳过删除确认（非交互运行时必填）")
+	del.Flags().BoolVar(&yes, "yes", false, l.T("cmd.delete.yes"))
 	cmd.AddCommand(del)
 	return cmd
 }
 
-func deleteDraft(store draft.Store, id string, yes bool, prompt ask.Prompter, out io.Writer) error {
+func deleteDraft(store draft.Store, id string, yes bool, prompt ask.Prompter, out io.Writer, l i18n.Locale) error {
 	if !rule.ValidID(id) {
-		return fmt.Errorf("无效的规则名 %q", id)
+		return i18n.NewError("cmd.invalid_id", i18n.Data{"ID": id})
 	}
 	if !yes {
 		if !store.Exists(id) {
-			return fmt.Errorf("%s：%w", id, draft.ErrNotFound)
+			return i18n.Wrap(draft.ErrNotFound, "cmd.draft.error", i18n.Data{"ID": id})
 		}
 		if !stdinIsTerminal() {
-			return errors.New("非交互删除草稿需要明确指定 --yes")
+			return i18n.NewError("cmd.draft.delete.requires_yes")
 		}
-		key, err := prompt.Choose("确认删除草稿 "+id+"？", []ask.Choice{
-			{Key: "cancel", Label: "取消（保留草稿）"},
-			{Key: "delete", Label: "确认删除"},
+		key, err := prompt.Choose(l.T("cmd.draft.delete.confirm", i18n.Data{"ID": id}), []ask.Choice{
+			{Key: "cancel", Label: l.T("cmd.draft.delete.cancel")},
+			{Key: "delete", Label: l.T("cmd.delete.accept")},
 		})
 		if errors.Is(err, ask.ErrCanceled) {
 			return nil
@@ -76,32 +80,43 @@ func deleteDraft(store draft.Store, id string, yes bool, prompt ask.Prompter, ou
 		}
 	}
 	if err := store.Delete(id); err != nil {
-		return fmt.Errorf("%s：%w", id, err)
+		return i18n.Wrap(err, "cmd.draft.error", i18n.Data{"ID": id})
 	}
-	_, err := fmt.Fprintf(out, "已删除草稿 %s\n", id)
+	_, err := fmt.Fprintln(out, l.T("cmd.draft.delete.done", i18n.Data{"ID": id}))
 	return err
 }
 
-func listDrafts(store draft.Store, out io.Writer) error {
+func listDrafts(store draft.Store, out io.Writer, l i18n.Locale) error {
 	entries, err := store.List()
 	if err != nil {
 		return err
 	}
 	if len(entries) == 0 {
-		_, err := fmt.Fprintln(out, "暂无草稿")
+		_, err := fmt.Fprintln(out, l.T("cmd.draft.list.empty"))
 		return err
 	}
-	// 规则名只含 ASCII，中文表头每字占两列。
-	width := 6
-	for _, e := range entries {
-		width = max(width, len(e.ID))
+	// 按终端显示宽度对齐本地化表头，规则名和语言标识均为 ASCII。
+	headers := []string{
+		l.T("cmd.draft.column.rule"), l.T("cmd.draft.column.language"), l.T("cmd.draft.column.invalid"),
+		l.T("cmd.draft.column.valid"), l.T("cmd.draft.column.updated"), l.T("cmd.draft.column.resume"),
 	}
-	if _, err := fmt.Fprintf(out, "%-*s  语言    违规  合规  更新时间          继续命令\n", width-3, "规则名"); err != nil {
+	const timeFormat = "2006-01-02 15:04"
+	widths := []int{0, 0, 4, 4, len(timeFormat)}
+	for _, e := range entries {
+		widths[0] = max(widths[0], len(e.ID))
+		widths[1] = max(widths[1], len(e.Language), len(lang.DefaultID))
+	}
+	for i, width := range widths {
+		size := lipgloss.Width(headers[i])
+		widths[i] = max(width, size)
+		headers[i] += strings.Repeat(" ", widths[i]-size)
+	}
+	if _, err := fmt.Fprintln(out, strings.Join(headers, "  ")); err != nil {
 		return err
 	}
 	for _, e := range entries {
 		if e.Corrupt {
-			_, err = fmt.Fprintf(out, "%-*s  已损坏\n", width, e.ID)
+			_, err = fmt.Fprintf(out, "%-*s  %s\n", widths[0], e.ID, l.T("cmd.draft.corrupt"))
 		} else {
 			if e.Language == "" {
 				e.Language = lang.DefaultID
@@ -110,8 +125,8 @@ func listDrafts(store draft.Store, out io.Writer) error {
 			if e.Refining {
 				action = "refine"
 			}
-			_, err = fmt.Fprintf(out, "%-*s  %-6s  %4d  %4d  %s  %s\n", width, e.ID, e.Language,
-				e.Invalid, e.Valid, e.UpdatedAt.Format("2006-01-02 15:04"), action)
+			_, err = fmt.Fprintf(out, "%-*s  %-*s  %*d  %*d  %-*s  %s\n", widths[0], e.ID, widths[1], e.Language,
+				widths[2], e.Invalid, widths[3], e.Valid, widths[4], e.UpdatedAt.Format(timeFormat), action)
 		}
 		if err != nil {
 			return err

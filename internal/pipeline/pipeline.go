@@ -3,12 +3,12 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 	"github.com/victorljii/vicruleforge/internal/runlog"
 	"github.com/victorljii/vicruleforge/internal/stages"
@@ -23,27 +23,43 @@ type Input struct {
 }
 
 type Result struct {
-	RuleID    string
-	RuleYAML  string
-	TestsYAML string
-	Triage    stages.TriageResult
-	Repairs   int
-	Warnings  []string
+	RuleID      string
+	RuleYAML    string
+	TestsYAML   string
+	Triage      stages.TriageResult
+	Repairs     int  // 总修复次数，含规则纠错和人工引导。
+	Corrections int  `json:",omitempty"`
+	Guided      bool `json:",omitempty"`
+	Warnings    []string
 }
 
 type RepairExhaustedError struct {
-	Rounds int
-	Last   stages.Attempt
+	Rounds      int
+	Corrections int
+	Guided      bool
+	Last        stages.Attempt
 }
 
-func (e *RepairExhaustedError) Error() string {
-	return fmt.Sprintf("修复 %d 轮后规则仍未通过测试：%s", e.Rounds, summarize(&e.Last))
+func (e *RepairExhaustedError) Error() string { return e.Localize(i18n.Locale{}) }
+
+func (e *RepairExhaustedError) Localize(l i18n.Locale) string {
+	var detail string
+	if e.Corrections > 0 {
+		detail = l.T("pipeline.corrections", i18n.Data{"Count": e.Corrections, "Guided": e.Guided})
+	} else if e.Guided {
+		detail = l.T("pipeline.guided_detail")
+	}
+	return l.T("pipeline.exhausted", i18n.Data{
+		"Count": e.Rounds, "Detail": detail, "Summary": summarize(l, &e.Last),
+	})
 }
 
 type Pipeline struct {
 	Deps     *stages.Deps
 	Log      *runlog.Log
 	Progress io.Writer
+	// RepairHint 仅由交互向导提供；自动额度耗尽时，非空提示授权额外修复一次。
+	RepairHint func() (string, error)
 }
 
 // Run 根据规范和用例生成新规则并验证结果。
@@ -58,9 +74,10 @@ func (p *Pipeline) Refine(ctx context.Context, in Input, originalYAML string) (*
 }
 
 func (p *Pipeline) run(ctx context.Context, in Input, original *string) (res *Result, err error) {
+	l := i18n.From(ctx)
 	defer func() {
 		if err != nil {
-			p.record("error", map[string]string{"error": err.Error()})
+			p.record(l, "error", map[string]string{"error": l.Error(err)})
 		}
 	}()
 	// 用例目录放在系统临时目录：放进仓库里可能被 .gitignore 规则挡住，ast-grep 会跳过。
@@ -70,7 +87,7 @@ func (p *Pipeline) run(ctx context.Context, in Input, original *string) (res *Re
 	}
 	defer os.RemoveAll(work)
 	s := &stages.Session{Spec: in.Spec, WorkDir: work}
-	p.record("input", in)
+	p.record(l, "input", in)
 
 	if original == nil {
 		if err := stages.Prepare(p.Deps, s, in.Bad, in.Good); err != nil {
@@ -95,14 +112,14 @@ func (p *Pipeline) loadOriginal(s *stages.Session, original string, overrides st
 		return err
 	}
 	if overrides.RuleID != "" && overrides.RuleID != meta.ID {
-		return fmt.Errorf("指定的规则 ID %q 与原规则 ID %q 不匹配", overrides.RuleID, meta.ID)
+		return i18n.NewError("pipeline.id_mismatch", i18n.Data{"Requested": overrides.RuleID, "Original": meta.ID})
 	}
 	if lang := p.Deps.Lang.ID(); lang != meta.Language {
-		return fmt.Errorf("当前语言 %q 与原规则语言 %q 不匹配", lang, meta.Language)
+		return i18n.NewError("pipeline.language_mismatch", i18n.Data{"Requested": lang, "Original": meta.Language})
 	}
 	if overrides.Severity != "" {
 		if !rule.ValidSeverity(overrides.Severity) {
-			return fmt.Errorf("severity %q 不合法", overrides.Severity)
+			return i18n.NewError("stages.invalid_severity", i18n.Data{"Severity": overrides.Severity})
 		}
 		meta.Severity = overrides.Severity
 	}
@@ -111,43 +128,74 @@ func (p *Pipeline) loadOriginal(s *stages.Session, original string, overrides st
 }
 
 func (p *Pipeline) generate(ctx context.Context, s *stages.Session, overrides stages.Overrides) error {
-	p.say("分诊中…")
+	l := i18n.From(ctx)
+	p.say(l, "pipeline.triage")
 	err := stages.Triage(ctx, p.Deps, s, overrides)
-	p.record("triage", s.Triage)
+	p.record(l, "triage", s.Triage)
 	if err != nil {
 		return err
 	}
-	p.say("分诊结论：%s。%s", verdictLabel[s.Triage.Verdict], s.Triage.Reason)
-	for _, l := range s.Triage.Limitations {
-		p.say("  局限：%s", l)
+	p.say(l, verdictMessage[s.Triage.Verdict], i18n.Data{"Reason": s.Triage.Reason})
+	for _, limitation := range s.Triage.Limitations {
+		p.say(l, "pipeline.limitation", i18n.Data{"Limitation": limitation})
 	}
 	if err := stages.Inspect(ctx, p.Deps, s); err != nil {
 		return err
 	}
-	p.say("生成规则 %s…", s.Meta.ID)
+	p.say(l, "pipeline.generate", i18n.Data{"ID": s.Meta.ID})
 	return stages.Synthesize(ctx, p.Deps, s)
 }
 
+const maxCorrections = 2
+
 func (p *Pipeline) verifyAndRepair(ctx context.Context, s *stages.Session, maxRepair int) (*Result, error) {
-	p.record("cases", s.Cases)
+	l := i18n.From(ctx)
+	p.record(l, "cases", s.Cases)
 	if len(s.Codes(stages.ExpectInvalid)) == 0 {
-		return nil, errors.New("没有可用的违规用例：请用 --bad 提供至少一个违规示例")
+		return nil, i18n.NewError("pipeline.missing_invalid")
 	}
-	for round := 0; ; round++ {
+	var rounds, corrections int
+	for {
 		a, err := stages.Verify(ctx, p.Deps, s)
 		if err != nil {
 			return nil, err
 		}
-		p.record("attempt", a)
+		p.record(l, "attempt", a)
 		if a.Passed() {
-			p.say("校验通过：%d 条用例全部符合预期", len(s.Cases))
+			p.say(l, "pipeline.passed", i18n.Data{"Count": len(s.Cases)})
 			break
 		}
-		p.say("校验未通过：%s", summarize(a))
-		if round >= maxRepair {
-			return nil, &RepairExhaustedError{Rounds: round, Last: *a}
+		p.say(l, "pipeline.failed", i18n.Data{"Summary": summarize(l, a)})
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		p.say("第 %d 轮修复…", round+1)
+		// 被拒绝的规则未跑用例；只按本次失败原因消耗对应额度。
+		rejected := len(a.Problems) != 0
+		exhausted := &RepairExhaustedError{
+			Rounds: len(s.Attempts) - 1, Corrections: corrections, Guided: s.RepairHint != "", Last: *a,
+		}
+		switch {
+		case maxRepair <= 0 || exhausted.Guided:
+			return nil, exhausted
+		case rejected && corrections < maxCorrections:
+			corrections++
+			p.say(l, "pipeline.correct", i18n.Data{"Round": corrections, "Limit": maxCorrections})
+		case !rejected && rounds < maxRepair:
+			rounds++
+			p.say(l, "pipeline.repair", i18n.Data{"Round": rounds})
+		case p.RepairHint == nil:
+			return nil, exhausted
+		default:
+			hint, err := p.RepairHint()
+			if err != nil {
+				return nil, err
+			}
+			s.RepairHint = strings.TrimSpace(hint)
+			if s.RepairHint == "" {
+				return nil, exhausted
+			}
+			p.say(l, "pipeline.guided")
+		}
 		if err := stages.Repair(ctx, p.Deps, s); err != nil {
 			return nil, err
 		}
@@ -162,26 +210,28 @@ func (p *Pipeline) verifyAndRepair(ctx context.Context, s *stages.Session, maxRe
 		return nil, err
 	}
 	res := &Result{
-		RuleID:    s.Meta.ID,
-		RuleYAML:  s.LastAttempt().RuleYAML,
-		TestsYAML: tests,
-		Triage:    s.Triage,
-		Repairs:   len(s.Attempts) - 1,
-		Warnings:  s.Warnings,
+		RuleID:      s.Meta.ID,
+		RuleYAML:    s.LastAttempt().RuleYAML,
+		TestsYAML:   tests,
+		Triage:      s.Triage,
+		Repairs:     len(s.Attempts) - 1,
+		Corrections: corrections,
+		Guided:      s.RepairHint != "",
+		Warnings:    s.Warnings,
 	}
-	p.record("result", res)
+	p.record(l, "result", res)
 	return res, nil
 }
 
-var verdictLabel = map[string]string{
-	"expressible":   "能表达",
-	"partial":       "部分能表达",
-	"unexpressible": "不能表达",
+var verdictMessage = map[string]string{
+	"expressible":   "pipeline.expressible",
+	"partial":       "pipeline.partial",
+	"unexpressible": "pipeline.unexpressible",
 }
 
-func summarize(a *stages.Attempt) string {
+func summarize(l i18n.Locale, a *stages.Attempt) string {
 	if len(a.Problems) > 0 {
-		return "规则被拒绝：" + strings.Join(a.Problems, "；")
+		return l.T("pipeline.rejected", i18n.Data{"Problems": a.ProblemSummary(l)})
 	}
 	var missing, noisy int
 	for _, f := range a.Failures {
@@ -191,17 +241,17 @@ func summarize(a *stages.Attempt) string {
 			noisy++
 		}
 	}
-	return fmt.Sprintf("漏报 %d 条，误报 %d 条", missing, noisy)
+	return l.T("pipeline.failures", i18n.Data{"Missing": missing, "Noisy": noisy})
 }
 
-func (p *Pipeline) say(format string, args ...any) {
+func (p *Pipeline) say(l i18n.Locale, id string, data ...i18n.Data) {
 	if p.Progress != nil {
-		fmt.Fprintf(p.Progress, format+"\n", args...)
+		fmt.Fprintln(p.Progress, l.T(id, data...))
 	}
 }
 
-func (p *Pipeline) record(kind string, v any) {
+func (p *Pipeline) record(l i18n.Locale, kind string, v any) {
 	if err := p.Log.Record(kind, v); err != nil {
-		p.say("写运行记录失败：%v", err)
+		p.say(l, "pipeline.log_failed", i18n.Data{"Err": l.Error(err)})
 	}
 }

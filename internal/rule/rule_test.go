@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
@@ -43,6 +44,7 @@ func TestAssemble(t *testing.T) {
 }
 
 func TestAssembleProblems(t *testing.T) {
+	zh, _ := i18n.Match("zh-CN")
 	tests := []struct {
 		name string
 		meta rule.Meta
@@ -62,10 +64,37 @@ func TestAssembleProblems(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := rule.Assemble(tt.meta, tt.body)
 			var p rule.Problems
-			if !errors.As(err, &p) || !strings.Contains(p.Error(), tt.want) {
+			if !errors.As(err, &p) || !strings.Contains(zh.Error(p), tt.want) {
 				t.Fatalf("err = %v，应包含 %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestMultipleProblems(t *testing.T) {
+	m := meta
+	m.Language = ""
+	_, err := rule.Assemble(m, "fix: x\n")
+	var p rule.Problems
+	if !errors.As(err, &p) || len(p) != 3 || err.Error() != "missing language; fix is not allowed in v0.1; missing rule" {
+		t.Fatalf("err = %v", err)
+	}
+	zh, _ := i18n.Match("zh-CN")
+	if got := zh.Error(err); got != "缺少 language；v0.1 不允许使用 fix；缺少 rule" {
+		t.Fatalf("Chinese diagnostic = %q", got)
+	}
+}
+
+func TestProblemParameters(t *testing.T) {
+	zh, _ := i18n.Match("zh-CN")
+	p := withID("ID\x00缺少 rule\n").Validate()
+	if len(p) != 1 || !strings.Contains(zh.Error(p[0]), `规则 ID "ID\x00缺少 rule\n"`) ||
+		!strings.Contains(p.Error(), `rule ID "ID\x00缺少 rule\n"`) {
+		t.Fatalf("bad parameter: %v", p)
+	}
+	cause := errors.New("external message")
+	if issues := (rule.Problems{cause}); !errors.Is(issues, cause) || zh.Error(issues) != cause.Error() {
+		t.Fatalf("external message = %q", zh.Error(issues))
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/victorljii/vicruleforge/internal/draft"
 	"github.com/victorljii/vicruleforge/internal/home"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 func tempDrafts(t *testing.T) draft.Store {
@@ -22,9 +23,11 @@ func tempDrafts(t *testing.T) draft.Store {
 
 func TestDraftListEmpty(t *testing.T) {
 	tempDrafts(t)
-	var out, stderr bytes.Buffer
-	if run([]string{"draft", "list"}, &out, &stderr) != 0 || !strings.Contains(out.String(), "暂无草稿") {
-		t.Fatal(out.String(), stderr.String())
+	for tag, want := range map[string]string{"en": "No drafts", "zh-CN": "暂无草稿"} {
+		var out, stderr bytes.Buffer
+		if run([]string{"draft", "list", "--locale", tag}, &out, &stderr) != 0 || !strings.Contains(out.String(), want) {
+			t.Fatal(out.String(), stderr.String())
+		}
 	}
 }
 
@@ -47,7 +50,7 @@ func TestDraftDelete(t *testing.T) {
 		{[]string{"missing", "--yes"}, "草稿不存在"},
 	} {
 		var out, stderr bytes.Buffer
-		args := append([]string{"draft", "delete"}, tt.args...)
+		args := append([]string{"--locale", "zh-CN", "draft", "delete"}, tt.args...)
 		if run(args, &out, &stderr) != 1 || !strings.Contains(stderr.String(), tt.want) || !store.Exists("drop") {
 			t.Fatalf("%v：%s %s", args, out.String(), stderr.String())
 		}
@@ -56,8 +59,8 @@ func TestDraftDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	if run([]string{"draft", "delete", "drop", "--yes"}, &out, &stderr) != 0 ||
-		store.Exists("drop") || !store.Exists("keep") || !strings.Contains(out.String(), "drop") {
+	if run([]string{"draft", "delete", "drop", "--yes", "--locale=en"}, &out, &stderr) != 0 ||
+		store.Exists("drop") || !store.Exists("keep") || !strings.Contains(out.String(), "Deleted draft drop") {
 		t.Fatal(out.String(), stderr.String())
 	}
 }
@@ -67,9 +70,13 @@ func TestDraftDeleteConfirmation(t *testing.T) {
 	stdinIsTerminal = func() bool { return true }
 	t.Cleanup(func() { stdinIsTerminal = old })
 	for _, tt := range []struct {
-		key  string
-		keep bool
-	}{{"\r", true}, {"\x03", true}, {"2", false}} {
+		key, tag, prompt string
+		keep             bool
+	}{
+		{"\r", "en", "Delete draft example?", true},
+		{"\x03", "zh-CN", "确认删除草稿 example？", true},
+		{"2", "zh-CN", "确认删除草稿 example？", false},
+	} {
 		store := tempDrafts(t)
 		if err := store.Save(&draft.Draft{ID: "example"}); err != nil {
 			t.Fatal(err)
@@ -78,7 +85,8 @@ func TestDraftDeleteConfirmation(t *testing.T) {
 		cmd := newRootCmd(&out, &stderr)
 		cmd.SetIn(strings.NewReader(tt.key))
 		cmd.SetArgs([]string{"draft", "delete", "example"})
-		if err := cmd.Execute(); err != nil || store.Exists("example") != tt.keep || !strings.Contains(stderr.String(), "example") {
+		l, _ := i18n.Match(tt.tag)
+		if err := cmd.ExecuteContext(i18n.With(t.Context(), l)); err != nil || store.Exists("example") != tt.keep || !strings.Contains(stderr.String(), tt.prompt) {
 			t.Fatalf("按键 %q：%v，%s %s", tt.key, err, out.String(), stderr.String())
 		}
 	}
@@ -105,7 +113,7 @@ func TestDraftList(t *testing.T) {
 		}
 	}
 	var out, stderr bytes.Buffer
-	if run([]string{"draft", "list"}, &out, &stderr) != 0 || stderr.Len() != 0 {
+	if run([]string{"draft", "list", "--locale", "zh-CN"}, &out, &stderr) != 0 || stderr.Len() != 0 {
 		t.Fatal(out.String(), stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -117,6 +125,12 @@ func TestDraftList(t *testing.T) {
 		if !strings.HasPrefix(strings.Join(strings.Fields(lines[i]), " "), prefix) {
 			t.Errorf("第 %d 行 %q，预期以 %q 开头", i+1, lines[i], prefix)
 		}
+	}
+	out.Reset()
+	if run([]string{"draft", "list", "--locale", "en"}, &out, &stderr) != 0 ||
+		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), "Rule Language Invalid Valid Updated Resume") ||
+		!strings.Contains(out.String(), "Corrupt") {
+		t.Fatalf("英文草稿列表：%s %s", &out, &stderr)
 	}
 	if b, err := os.ReadFile(store.Path("broken")); err != nil || string(b) != "{" {
 		t.Fatalf("查看列表不应修改损坏的草稿：%q, %v", b, err)

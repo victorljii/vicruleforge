@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
@@ -22,6 +23,7 @@ func TestSplitRoundTrip(t *testing.T) {
 }
 
 func TestSplitRejectsInvalidRule(t *testing.T) {
+	zh, _ := i18n.Match("zh-CN")
 	const header = "id: t\nlanguage: go\nseverity: warning\nmessage: m\n"
 	for _, tt := range []struct{ src, want string }{
 		{"rule: [\n", "YAML"},
@@ -34,7 +36,7 @@ func TestSplitRejectsInvalidRule(t *testing.T) {
 		{"rule: {}\n", "规则 ID"},
 	} {
 		_, _, err := rule.Split(tt.src)
-		if err == nil || !strings.Contains(err.Error(), tt.want) {
+		if err == nil || !strings.Contains(zh.Error(err), tt.want) {
 			t.Errorf("Split(%q) err = %v, want %q", tt.src, err, tt.want)
 		}
 	}

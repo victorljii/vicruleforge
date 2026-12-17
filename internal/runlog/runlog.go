@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
@@ -29,14 +30,14 @@ func Create(base string, now time.Time) (*Log, error) {
 // CreateFor 将同一规则的生成、用例建议和迭代记录分组。
 func CreateFor(base, id, action string, now time.Time) (*Log, error) {
 	if !rule.ValidID(id) || !rule.ValidID(action) {
-		return nil, fmt.Errorf("无效的运行记录名称：%q / %q", id, action)
+		return nil, i18n.NewError("runlog.invalid_name", i18n.Data{"ID": id, "Action": action})
 	}
 	return create(filepath.Join(base, id), now.Format("20060102-150405")+"-"+action)
 }
 
 func create(base, name string) (*Log, error) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
-		return nil, fmt.Errorf("创建运行记录目录失败：%w", err)
+		return nil, i18n.Wrap(err, "runlog.create_dir")
 	}
 	for i := 1; ; i++ {
 		dir := filepath.Join(base, name)
@@ -48,7 +49,7 @@ func create(base, name string) (*Log, error) {
 			return &Log{dir: dir}, nil
 		}
 		if !errors.Is(err, fs.ErrExist) {
-			return nil, fmt.Errorf("创建运行记录目录失败：%w", err)
+			return nil, i18n.Wrap(err, "runlog.create_dir")
 		}
 	}
 }

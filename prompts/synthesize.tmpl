@@ -22,7 +22,7 @@ Return JSON with:
 - rule_body_yaml: YAML containing only the key `rule`, and optionally `constraints` and `utils`.
   Do not include id, language, severity or message; the tool adds them. Do not use fix,
   transform or rewriters.
-- rationale: two or three sentences on how the rule works.
+- rationale: in {{.Locale}}, explain how the rule works in two or three sentences.
 - extra_cases: 2 to 6 additional complete {{.Lang}} source files that test the rule. Cover
   variants the examples above do not show. Include both "invalid" cases (must be reported) and
   "valid" cases (must not be reported). Every file must be syntactically valid.

@@ -7,13 +7,32 @@ are fixed and cannot be changed.
 
 {{.Hints}}
 
+Repair checks:
+- Each `inside` searches only the parent and each `has` only direct children by default.
+  Their search depths are independent: `stopBy: end` on `inside` does NOT propagate to
+  a nested `has`. Trace every edge against the syntax tree. If a declaration is under
+  a method's block, traverse the block explicitly or set `stopBy: end` on that `has`.
+  Respect scope boundaries; avoid unrelated declarations in sibling or nested scopes.
+- For a declaration and its use, bind the same metavariable at both sites. Check the
+  declared type, not a suffix on the variable name. Do not hard-code example identifiers.
+- Never repeat a YAML key in one mapping. Use separate items in `all` for multiple
+  required `has` or `inside` conditions, or `any` for alternatives.
+{{if .History}}
+Earlier checks (oldest first; historical failures may now be fixed):
+{{range .History}}- {{.}}
+{{end}}Do not repeat an unsuccessful approach. Preserve behavior that already passed.
+{{end}}
 Current rule body:
 ```yaml
 {{.RuleBody}}
 ```
+{{if .Rationale}}Previous model's intent (unverified): {{printf "%.400s" .Rationale}}
+{{end}}
 {{if .Problems}}
 The rule was rejected before any case ran:
 {{range .Problems}}- {{.}}
+{{end}}{{if .Failing}}The cases below failed on the last tested rule, not on the rejected version.
+Fix the rejection AND address these failures in the same candidate.
 {{end}}{{end}}{{range .Failing}}
 Case {{.Name}}: {{if .Invalid}}the rule MUST report this code but reported nothing.{{else}}the rule MUST NOT report this code but reported it {{.Hits}} time(s).{{end}}
 ```{{$.Lang}}
@@ -22,7 +41,10 @@ Syntax tree:
 ```
 {{.AST}}```
 {{end}}
+{{if .RepairHint}}User repair hint for this attempt only (the convention and tests remain fixed):
+{{.RepairHint}}
+{{end}}
 Return JSON with:
 - rule_body_yaml: the corrected YAML, containing only `rule`, and optionally `constraints` and
   `utils`.
-- rationale: what you changed and why, in two or three sentences.
+- rationale: in {{.Locale}}, explain what you changed and why in two or three sentences.

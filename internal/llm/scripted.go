@@ -2,8 +2,9 @@ package llm
 
 import (
 	"context"
-	"fmt"
 	"sync"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // Scripted 按阶段依次返回预设响应，并记下收到的请求，用于测试。
@@ -28,7 +29,7 @@ func (s *Scripted) Complete(_ context.Context, req Request) (Response, error) {
 	s.Requests = append(s.Requests, req)
 	q := s.responses[req.Stage]
 	if len(q) == 0 {
-		return Response{}, fmt.Errorf("Scripted：阶段 %s 没有更多预设响应", req.Stage)
+		return Response{}, i18n.NewError("llm.scripted_exhausted", i18n.Data{"Stage": req.Stage})
 	}
 	s.responses[req.Stage] = q[1:]
 	return Response{Content: q[0]}, nil

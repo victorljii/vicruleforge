@@ -3,10 +3,9 @@ package stages
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/prompts"
 )
@@ -49,8 +48,10 @@ func Suggest(ctx context.Context, d *Deps, in SuggestInput) ([]Suggestion, []str
 	for _, e := range in.Existing {
 		existing = append(existing, exampleView{Invalid: e.Expect == ExpectInvalid, Code: e.Code})
 	}
+	l := i18n.From(ctx)
 	prompt, err := prompts.Render("suggest.tmpl", map[string]any{
-		"Lang": d.Lang.ID(), "Spec": in.Spec, "Invalid": in.Expect == ExpectInvalid,
+		"Locale": l.Tag(),
+		"Lang":   d.Lang.ID(), "Spec": in.Spec, "Invalid": in.Expect == ExpectInvalid,
 		"Existing": existing, "Hint": strings.TrimSpace(in.Hint), "Count": in.Count,
 	})
 	if err != nil {
@@ -66,11 +67,11 @@ func Suggest(ctx context.Context, d *Deps, in SuggestInput) ([]Suggestion, []str
 	var out suggestOutput
 	validate := func() error {
 		if len(out.Cases) == 0 {
-			return errors.New("cases 不能为空")
+			return i18n.NewError("stages.empty_cases")
 		}
 		for i, c := range out.Cases {
 			if strings.TrimSpace(c.Code) == "" {
-				return fmt.Errorf("cases[%d].code 不能为空", i)
+				return i18n.NewError("stages.empty_code", i18n.Data{"Index": i})
 			}
 		}
 		return nil
@@ -83,7 +84,7 @@ func Suggest(ctx context.Context, d *Deps, in SuggestInput) ([]Suggestion, []str
 	for _, c := range out.Cases {
 		code := strings.Trim(strings.ReplaceAll(c.Code, "\r\n", "\n"), "\n") + "\n"
 		if _, err := d.Lang.Normalize(code); err != nil {
-			warnings = append(warnings, fmt.Sprintf("丢弃 AI 生成的用例「%s」：%v", c.Title, err))
+			warnings = append(warnings, l.T("stages.discard_suggestion", i18n.Data{"Title": c.Title, "Err": l.Error(err)}))
 			continue
 		}
 		kept = append(kept, Suggestion{Title: strings.TrimSpace(c.Title), Code: code})

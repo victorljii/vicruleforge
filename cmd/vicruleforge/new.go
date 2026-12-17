@@ -16,6 +16,7 @@ import (
 	"github.com/victorljii/vicruleforge/internal/bundle"
 	"github.com/victorljii/vicruleforge/internal/draft"
 	"github.com/victorljii/vicruleforge/internal/home"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/lang/jvm"
@@ -44,27 +45,27 @@ type newOptions struct {
 	overwrite bool
 }
 
-func newNewCmd(stdout, stderr io.Writer) *cobra.Command {
+func newNewCmd(stdout, stderr io.Writer, l i18n.Locale) *cobra.Command {
 	var o newOptions
 	cmd := &cobra.Command{
-		Use:   "new <规则名>",
-		Short: "新建或继续一条规则：缺少的信息会在终端里逐步询问",
+		Use:   "new " + l.T("cmd.rule_name"),
+		Short: l.T("cmd.new.short"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runNew(cmd.Context(), args[0], o, stdout, stderr)
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&o.language, "lang", "", "目标语言：go / java / kotlin，默认 go，继续草稿时沿用原语言")
-	f.StringVar(&o.spec, "spec", "", "规范：这条规则要检查什么")
-	f.StringArrayVar(&o.bad, "bad", nil, "违规示例文件，可多次指定")
-	f.StringArrayVar(&o.good, "good", nil, "合规示例文件，可多次指定")
-	f.BoolVar(&o.yes, "yes", false, "不进入交互向导，直接用 --spec 和已有示例生成")
-	f.StringVarP(&o.output, "output", "o", "", "额外保存一份到 <目录>/<规则名>/")
-	f.BoolVar(&o.overwrite, "overwrite", false, "允许非交互生成覆盖已有同名规则包（含额外副本）")
-	f.StringVar(&o.severity, "severity", "", "error / warning / info / hint，默认由模型给出")
-	f.IntVar(&o.maxRepair, "max-repair", 3, "修复阶段的最大轮数")
-	f.StringVar(&o.model, "model", "", "模型名，默认读环境变量 VICRULEFORGE_MODEL")
+	f.StringVar(&o.language, "lang", "", l.T("cmd.new.lang"))
+	f.StringVar(&o.spec, "spec", "", l.T("cmd.new.spec"))
+	f.StringArrayVar(&o.bad, "bad", nil, l.T("cmd.new.bad"))
+	f.StringArrayVar(&o.good, "good", nil, l.T("cmd.new.good"))
+	f.BoolVar(&o.yes, "yes", false, l.T("cmd.new.yes"))
+	f.StringVarP(&o.output, "output", "o", "", l.T("cmd.output"))
+	f.BoolVar(&o.overwrite, "overwrite", false, l.T("cmd.new.overwrite"))
+	f.StringVar(&o.severity, "severity", "", l.T("cmd.new.severity"))
+	f.IntVar(&o.maxRepair, "max-repair", 3, l.T("cmd.new.max_repair"))
+	f.StringVar(&o.model, "model", "", l.T("cmd.new.model"))
 	return cmd
 }
 
@@ -76,14 +77,17 @@ type llmRecord struct {
 }
 
 func runNew(ctx context.Context, id string, o newOptions, stdout, stderr io.Writer) error {
+	if o.maxRepair < 0 {
+		return i18n.NewError("cmd.new.negative_repair")
+	}
 	if !rule.ValidID(id) {
-		return fmt.Errorf("规则名 %q 只能包含小写字母、数字和连字符，且以字母或数字开头", id)
+		return i18n.NewError("cmd.new.invalid_id", i18n.Data{"ID": id})
 	}
 	if o.severity != "" && !rule.ValidSeverity(o.severity) {
-		return fmt.Errorf("--severity %q 必须是 error、warning、info、hint 之一", o.severity)
+		return i18n.NewError("cmd.new.invalid_severity", i18n.Data{"Severity": o.severity})
 	}
 	if o.yes && strings.TrimSpace(o.spec) == "" {
-		return errors.New("--yes 需要同时给出 --spec")
+		return i18n.NewError("cmd.new.spec_required")
 	}
 	var syntax astgrep.Runner
 	languages := languageRegistry(ctx, &syntax)
@@ -106,10 +110,10 @@ func runNew(ctx context.Context, id string, o newOptions, stdout, stderr io.Writ
 	}
 	interactive := strings.TrimSpace(o.spec) == "" || (len(bad) == 0 && !o.yes)
 	if interactive && !stdinIsTerminal() {
-		return errors.New("缺少 --spec 或 --bad：在终端里运行会进入交互向导；" +
-			"非交互运行请给出 --spec 和至少一个 --bad，或者加 --yes")
+		return i18n.NewError("cmd.new.incomplete")
 	}
-	layout, err := resolveHome(stderr)
+	locale := i18n.From(ctx)
+	layout, err := resolveHome(stderr, locale)
 	if err != nil {
 		return err
 	}
@@ -143,7 +147,7 @@ func runNew(ctx context.Context, id string, o newOptions, stdout, stderr io.Writ
 			MaxRepair: o.maxRepair,
 		}, bundlesDir(layout.Dir), o, stdout, stderr)
 	}
-	w := interactiveWizard(f, languages, layout.Dir, cwd, o, stderr)
+	w := interactiveWizard(f, languages, layout.Dir, cwd, o, stderr, locale)
 	return w.Run(ctx, id, wizard.Seed{
 		Language: o.language,
 		Spec:     strings.TrimSpace(o.spec),
@@ -174,27 +178,31 @@ func modelFiles(cwd string, layout home.Layout) []string {
 
 func checkNewDestination(dir string) error {
 	if _, err := os.Lstat(dir); err == nil {
-		return fmt.Errorf("%s 已存在，可使用 refine 迭代或显式指定 --overwrite 覆盖", dir)
+		return i18n.NewError("cmd.new.exists", i18n.Data{"Dir": dir})
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-func interactiveWizard(f *forge, languages *lang.Registry, dataDir, cwd string, o newOptions, stderr io.Writer) *wizard.Wizard {
-	return &wizard.Wizard{
-		Ask:        tui.Terminal{In: os.Stdin, Out: stderr, Base: cwd},
+func interactiveWizard(f *forge, languages *lang.Registry, dataDir, cwd string, o newOptions, stderr io.Writer, locale i18n.Locale) *wizard.Wizard {
+	w := &wizard.Wizard{
+		Locale:     locale,
+		Ask:        tui.Terminal{In: os.Stdin, Out: stderr, Base: cwd, Locale: locale},
 		Store:      draftStore(dataDir),
 		BundlesDir: bundlesDir(dataDir),
 		ExtraDir:   o.output,
 		Languages:  languages,
-		Generate: func(ctx context.Context, l lang.Language, d draft.Draft) (*draft.Result, error) {
-			return f.generate(ctx, l, d, o.maxRepair)
-		},
-		Suggest: f.suggest,
-		Out:     stderr,
-		Cwd:     cwd,
+		Suggest:    f.suggest,
+		Out:        stderr,
+		Cwd:        cwd,
 	}
+	w.Generate = func(ctx context.Context, l lang.Language, d draft.Draft) (*draft.Result, error) {
+		interactive := *f
+		interactive.repairHint = w.AskRepairHint
+		return interactive.generate(ctx, l, d, o.maxRepair)
+	}
+	return w
 }
 
 func (f *forge) generate(ctx context.Context, l lang.Language, d draft.Draft, limit int) (*draft.Result, error) {
@@ -202,7 +210,7 @@ func (f *forge) generate(ctx context.Context, l lang.Language, d draft.Draft, li
 	if d.Revision != nil {
 		original = d.Revision.RuleYAML
 		if strings.TrimSpace(original) == "" {
-			return nil, errors.New("迭代草稿缺少原规则")
+			return nil, i18n.NewError("cmd.refine.missing_rule")
 		}
 	}
 	res, err := f.run(ctx, l, pipeline.Input{
@@ -227,11 +235,12 @@ func (f *forge) generate(ctx context.Context, l lang.Language, d draft.Draft, li
 }
 
 func runOnce(ctx context.Context, f *forge, l lang.Language, in pipeline.Input, root string, o newOptions, stdout, stderr io.Writer) error {
+	locale := i18n.From(ctx)
 	if len(in.Bad) == 0 {
-		fmt.Fprintln(stderr, "警告：没有提供违规示例（--bad），规则只能靠模型生成的用例验证，可信度更低。")
+		fmt.Fprintln(stderr, locale.T("cmd.new.no_bad"))
 	}
 	if len(in.Good) == 0 {
-		fmt.Fprintln(stderr, "提示：没有提供合规示例（--good），无法检查规则会不会误报你关心的写法。")
+		fmt.Fprintln(stderr, locale.T("cmd.new.no_good"))
 	}
 	res, err := f.run(ctx, l, in, "")
 	if err != nil {
@@ -242,8 +251,8 @@ func runOnce(ctx context.Context, f *forge, l lang.Language, in pipeline.Input, 
 	if err := b.Save(dir, o.overwrite); err != nil {
 		return err
 	}
-	fmt.Fprintln(stderr, "已保存规则包：", dir)
-	if err := saveExtraCopy(b, res.RuleID, dir, o, stderr); err != nil {
+	fmt.Fprintln(stderr, locale.T("cmd.new.saved", i18n.Data{"Dir": dir}))
+	if err := saveExtraCopy(b, res.RuleID, dir, o, stderr, locale); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(stdout, "# %s.yml\n%s\n", res.RuleID, res.RuleYAML); err != nil {
@@ -253,39 +262,44 @@ func runOnce(ctx context.Context, f *forge, l lang.Language, in pipeline.Input, 
 	return err
 }
 
-func saveExtraCopy(b bundle.Bundle, id, primary string, o newOptions, stderr io.Writer) error {
+func saveExtraCopy(b bundle.Bundle, id, primary string, o newOptions, stderr io.Writer, l i18n.Locale) error {
 	if o.output == "" {
 		return nil
 	}
 	dir, err := bundle.CopyDir(primary, o.output, id)
 	if err != nil {
-		return fmt.Errorf("主规则包已保存，额外副本保存失败：%w", err)
+		return i18n.Wrap(err, "cmd.copy.failed")
 	}
 	if dir == "" {
 		return nil
 	}
 	if err := b.Save(dir, o.overwrite); err != nil {
-		return fmt.Errorf("主规则包已保存，额外副本保存失败：%w", err)
+		return i18n.Wrap(err, "cmd.copy.failed")
 	}
-	fmt.Fprintln(stderr, "已保存额外副本：", dir)
+	fmt.Fprintln(stderr, l.T("cmd.copy.saved", i18n.Data{"Dir": dir}))
 	return nil
 }
 
 // forge 跑一次流水线，每次运行单独写一份运行记录。
 type forge struct {
-	cfg     llmConfig
-	ag      *astgrep.Runner
-	runsDir string
-	stderr  io.Writer
+	cfg        llmConfig
+	ag         *astgrep.Runner
+	runsDir    string
+	stderr     io.Writer
+	repairHint func() (string, error)
 }
 
 // start 新建一份运行记录，返回把调用都记进去的模型客户端。
-func (f *forge) start(id, action string) (*runlog.Log, llm.Client, error) {
+func (f *forge) start(id, action string, l i18n.Locale) (*runlog.Log, llm.Client, error) {
 	log, err := runlog.CreateFor(f.runsDir, id, action, time.Now())
 	if err != nil {
 		return nil, nil, err
 	}
-	record := func(kind string, v any) { warnRunLogWrite(f.stderr, log, kind, v) }
+	record := func(kind string, v any) {
+		if err := log.Record(kind, v); err != nil {
+			fmt.Fprintln(f.stderr, l.T("cmd.log.failed", i18n.Data{"Err": l.Error(err)}))
+		}
+	}
 	f.ag.OnExec = func(e astgrep.Exec) { record("astgrep", e) }
 	client := llm.Observe(llm.NewOpenAI(f.cfg.BaseURL, f.cfg.APIKey, f.cfg.Model),
 		func(req llm.Request, resp llm.Response, err error, d time.Duration) {
@@ -301,7 +315,8 @@ func (f *forge) start(id, action string) (*runlog.Log, llm.Client, error) {
 const suggestBatch = 4
 
 func (f *forge) suggest(ctx context.Context, l lang.Language, req wizard.SuggestRequest) ([]wizard.Suggestion, error) {
-	_, client, err := f.start(req.ID, "suggest")
+	locale := i18n.From(ctx)
+	_, client, err := f.start(req.ID, "suggest", locale)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +331,7 @@ func (f *forge) suggest(ctx context.Context, l lang.Language, req wizard.Suggest
 		return nil, err
 	}
 	for _, w := range warnings {
-		fmt.Fprintln(f.stderr, "提示：", w)
+		fmt.Fprintln(f.stderr, locale.T("cmd.suggest.note", i18n.Data{"Message": w}))
 	}
 	out := make([]wizard.Suggestion, 0, len(sugs))
 	for _, s := range sugs {
@@ -330,15 +345,17 @@ func (f *forge) run(ctx context.Context, l lang.Language, in pipeline.Input, ori
 	if original != "" {
 		action = "refine"
 	}
-	log, client, err := f.start(in.Overrides.RuleID, action)
+	locale := i18n.From(ctx)
+	log, client, err := f.start(in.Overrides.RuleID, action, locale)
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(f.stderr, "运行记录：%s\n", log.Dir())
+	fmt.Fprintln(f.stderr, locale.T("cmd.log.path", i18n.Data{"Dir": log.Dir()}))
 	p := &pipeline.Pipeline{
-		Deps:     &stages.Deps{LLM: client, AstGrep: f.ag, Lang: l},
-		Log:      log,
-		Progress: f.stderr,
+		Deps:       &stages.Deps{LLM: client, AstGrep: f.ag, Lang: l},
+		Log:        log,
+		Progress:   f.stderr,
+		RepairHint: f.repairHint,
 	}
 	var res *pipeline.Result
 	if original == "" {
@@ -350,15 +367,9 @@ func (f *forge) run(ctx context.Context, l lang.Language, in pipeline.Input, ori
 		return nil, err
 	}
 	for _, w := range res.Warnings {
-		fmt.Fprintln(f.stderr, "警告：", w)
+		fmt.Fprintln(f.stderr, locale.T("cmd.warning", i18n.Data{"Message": w}))
 	}
 	return res, nil
-}
-
-func warnRunLogWrite(stderr io.Writer, log *runlog.Log, kind string, v any) {
-	if err := log.Record(kind, v); err != nil {
-		fmt.Fprintf(stderr, "警告：写运行记录失败：%s\n", err)
-	}
 }
 
 type sourceFile struct {
@@ -371,7 +382,7 @@ func readFiles(paths []string) ([]sourceFile, error) {
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
-			return nil, fmt.Errorf("读取示例文件失败：%w", err)
+			return nil, i18n.Wrap(err, "cmd.read_example")
 		}
 		out = append(out, sourceFile{path: p, code: string(b)})
 	}

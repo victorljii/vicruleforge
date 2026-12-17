@@ -2,15 +2,36 @@ package runlog_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/runlog"
 )
 
 var now = time.Date(2026, 12, 7, 12, 15, 0, 0, time.UTC)
+
+func TestCreateDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	_, err := runlog.CreateFor(root, "bad id", "new", now)
+	if err == nil || err.Error() != `invalid run log name: "bad id" / "new"` {
+		t.Fatalf("err = %v", err)
+	}
+	path := filepath.Join(root, "file")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runlog.Create(path, now)
+	zh, _ := i18n.Match("zh-CN")
+	var cause *os.PathError
+	if !errors.As(err, &cause) || err.Error() != "cannot create run log directory: "+cause.Error() ||
+		zh.Error(err) != "创建运行记录目录失败："+cause.Error() {
+		t.Fatalf("err = %v", err)
+	}
+}
 
 func TestCreateMakesUniqueDirs(t *testing.T) {
 	root := t.TempDir()

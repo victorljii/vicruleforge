@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/victorljii/vicruleforge/internal/astgrep"
 	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
 	"github.com/victorljii/vicruleforge/internal/draft"
@@ -111,7 +113,7 @@ func TestNewJVMLanguages(t *testing.T) {
 			defer srv.Close()
 			t.Setenv("OPENAI_BASE_URL", srv.URL)
 			var out, errb bytes.Buffer
-			code := run([]string{"new", "loop-call", "--lang", tt.id, "--spec", "禁止循环内调用方法",
+			code := run([]string{"new", "loop-call", "--locale", "zh-CN", "--lang", tt.id, "--spec", "禁止循环内调用方法",
 				"--bad", bad, "--good", good}, &out, &errb)
 			if code != 0 || !strings.Contains(out.String(), "language: "+tt.id) ||
 				!strings.Contains(out.String(), tt.bad) || !strings.Contains(errb.String(), "校验通过：2 条") {
@@ -122,6 +124,8 @@ func TestNewJVMLanguages(t *testing.T) {
 }
 
 func TestNewEndToEnd(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("VICRULEFORGE_LOCALE", "")
 	ag := astgreptest.Runner(t)
 	srv := fakeModel(t)
 	defer srv.Close()
@@ -154,8 +158,17 @@ func TestNewEndToEnd(t *testing.T) {
 			t.Errorf("stdout 缺少 %q：\n%s", want, out.String())
 		}
 	}
-	if !strings.Contains(errb.String(), "没有提供合规示例") {
-		t.Errorf("stderr 应当提示缺少合规示例：\n%s", errb.String())
+	for _, want := range []string{"No valid examples", "Run log:", "Saved rule bundle:", "Saved extra copy:"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("stderr 缺少 %q：\n%s", want, errb.String())
+		}
+	}
+	ruleYAML, testsYAML, ok := strings.Cut(out.String(), "# no-defer-in-loop-test.yml\n")
+	var rule struct{ ID, Message string }
+	var tests struct{ ID string }
+	if !ok || yaml.Unmarshal([]byte(ruleYAML), &rule) != nil || yaml.Unmarshal([]byte(testsYAML), &tests) != nil ||
+		rule.ID != args[1] || tests.ID != args[1] || rule.Message != "不要在 for 循环里直接 defer" {
+		t.Fatalf("英文界面下 stdout 仍应包含原文规则和用例 YAML：%s", &out)
 	}
 	for _, name := range []string{"rule.yml", "test.yml", "spec.md"} {
 		mainFile := filepath.Join(dataDir, "bundles", "no-defer-in-loop", name)
@@ -201,8 +214,44 @@ func TestNewEndToEnd(t *testing.T) {
 	if run(append(args, "--yes"), &out, &errb) != exitError || !strings.Contains(errb.String(), "--overwrite") {
 		t.Fatalf("--yes 不能授权覆盖已有包：%s", &errb)
 	}
-	if run(append(args, "--overwrite"), &out, &errb) != exitOK {
+	errb.Reset()
+	if run(append(args, "--overwrite", "--locale", "zh-CN"), &out, &errb) != exitOK ||
+		!strings.Contains(errb.String(), "没有提供合规示例") {
 		t.Fatalf("显式授权更新：%s", &errb)
+	}
+}
+
+func TestCommandLocaleHelp(t *testing.T) {
+	tempDrafts(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("VICRULEFORGE_LOCALE", "")
+	for _, tt := range []struct {
+		command, english, chinese string
+	}{
+		{"new", "new <rule-name>", "new <规则名>"},
+		{"new", "Target language", "目标语言"},
+		{"refine", "refine <rule-name-or-directory>", "refine <规则名或规则包目录>"},
+		{"refine", "up to 2 additional", "另有最多 2 轮规则纠错"},
+		{"list", "List rule bundles", "列出正式规则包"},
+		{"show", "show <rule-name>", "show <规则名>"},
+		{"delete", "Skip confirmation", "跳过删除确认"},
+		{"info", "Show version", "查看工具"},
+		{"draft", "Manage local rule drafts", "管理本地规则草稿"},
+		{"draft list", "List drafts", "按最近更新时间列出草稿"},
+		{"draft delete", "delete <rule-name>", "delete <规则名>"},
+	} {
+		for _, zh := range []bool{false, true} {
+			args := append(strings.Fields(tt.command), "--help")
+			want := tt.english
+			if zh {
+				args = append(args, "--locale", "zh-CN")
+				want = tt.chinese
+			}
+			var out, stderr bytes.Buffer
+			if code := run(args, &out, &stderr); code != exitOK || !strings.Contains(out.String(), want) {
+				t.Errorf("%v：退出码 %d，帮助缺少 %q：%s %s", args, code, want, &out, &stderr)
+			}
+		}
 	}
 }
 
@@ -225,6 +274,7 @@ func TestNewArgumentErrors(t *testing.T) {
 		args []string
 		want string
 	}{
+		{[]string{"new", "x", "--max-repair", "-1"}, "--max-repair 必须非负"},
 		{[]string{"new", "Bad Name"}, "规则名"},
 		{[]string{"new", "x", "--yes"}, "--yes 需要同时给出 --spec"},
 		{[]string{"new", "x", "--severity", "fatal"}, "--severity"},
@@ -235,7 +285,7 @@ func TestNewArgumentErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		var out, errb bytes.Buffer
-		if code := run(tt.args, &out, &errb); code != 1 || !strings.Contains(errb.String(), tt.want) {
+		if code := run(append(tt.args, "--locale", "zh-CN"), &out, &errb); code != 1 || !strings.Contains(errb.String(), tt.want) {
 			t.Errorf("%v: 退出码 = %d，stderr = %q，应当包含 %q", tt.args, code, errb.String(), tt.want)
 		}
 	}
@@ -243,7 +293,7 @@ func TestNewArgumentErrors(t *testing.T) {
 
 func TestUnknownCommandExitsWithOne(t *testing.T) {
 	var out, errb bytes.Buffer
-	if code := run([]string{"nope"}, &out, &errb); code != 1 {
+	if code := run([]string{"--locale", "zh-CN", "nope"}, &out, &errb); code != 1 {
 		t.Fatalf("退出码 = %d", code)
 	}
 	if !strings.Contains(errb.String(), "错误") {

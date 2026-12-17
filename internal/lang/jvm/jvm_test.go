@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/lang/jvm"
 )
@@ -58,6 +59,23 @@ func TestNormalize(t *testing.T) {
 		if err := tt.l.Check(tt.src); err == nil {
 			t.Errorf("%s Check 未报错：%q", tt.l.ID(), tt.src)
 		}
+	}
+}
+
+func TestNormalizeSyntaxError(t *testing.T) {
+	java := jvm.NewJava(func(id, src string) (string, error) {
+		if src == "work();\n" {
+			return "program\n  expression_statement (0,0)-(0,7)\n", nil
+		}
+		return "program\n  MISSING } (1,0)-(1,0)\n", nil
+	})
+	_, err := java.Normalize("work();")
+	if err == nil || err.Error() != "failed to parse the completed snippet: java syntax error: MISSING } (1,0)-(1,0)" {
+		t.Fatalf("err = %v", err)
+	}
+	zh, _ := i18n.Match("zh-CN")
+	if got := zh.Error(err); got != "补全后仍无法解析：java 语法错误：MISSING } (1,0)-(1,0)" {
+		t.Fatalf("zh-CN = %q", got)
 	}
 }
 

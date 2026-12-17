@@ -2,12 +2,13 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 const defaultBaseURL = "https://api.openai.com/v1"
@@ -55,12 +56,11 @@ func loadLLMConfig(modelFlag string, files []string, getenv func(string) string)
 	if c.BaseURL == "" {
 		c.BaseURL = defaultBaseURL
 	}
-	where := strings.Join(files, " 或 ")
 	if c.APIKey == "" {
-		return c, fmt.Errorf("未设置 API key：在 %s 里写 api_key，或设置环境变量 OPENAI_API_KEY", where)
+		return c, i18n.NewError("cmd.config.missing_key", i18n.Data{"Files": strings.Join(files, ", ")})
 	}
 	if c.Model == "" {
-		return c, fmt.Errorf("未指定模型：用 --model 参数、环境变量 VICRULEFORGE_MODEL，或在 %s 里写 model", where)
+		return c, i18n.NewError("cmd.config.missing_model", i18n.Data{"Files": strings.Join(files, ", ")})
 	}
 	return c, nil
 }
@@ -72,10 +72,10 @@ func readFileConfig(path string) (fileConfig, error) {
 		return c, nil
 	}
 	if err != nil {
-		return c, fmt.Errorf("读取 %s 失败：%w", path, err)
+		return c, i18n.Wrap(err, "cmd.config.read", i18n.Data{"Path": path})
 	}
 	if err := yaml.Unmarshal(data, &c); err != nil {
-		return c, fmt.Errorf("%s 不是合法的配置：%w", path, err)
+		return c, i18n.Wrap(err, "cmd.config.invalid", i18n.Data{"Path": path})
 	}
 	return c, nil
 }

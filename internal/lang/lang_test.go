@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
 )
 
@@ -27,8 +28,12 @@ func TestRegistryGet(t *testing.T) {
 }
 
 func TestRegistryGetUnknown(t *testing.T) {
-	_, err := lang.NewRegistry(fakeLang{"a"}).Get("rust")
-	if err == nil || !strings.Contains(err.Error(), "不支持的语言") {
+	_, err := lang.NewRegistry(fakeLang{"b"}, fakeLang{"a"}).Get("rust")
+	if err == nil || err.Error() != `unsupported language "rust"; available languages: [a b]` {
 		t.Fatalf("err = %v", err)
+	}
+	zh, _ := i18n.Match("zh-CN")
+	if got := zh.Error(err); got != `不支持的语言 "rust"，可选：[a b]` {
+		t.Fatalf("zh-CN = %q", got)
 	}
 }

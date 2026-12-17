@@ -12,16 +12,17 @@ import (
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/bundle"
 	"github.com/victorljii/vicruleforge/internal/home"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 	"github.com/victorljii/vicruleforge/internal/tui"
 )
 
-func resolveHome(stderr io.Writer) (home.Layout, error) {
+func resolveHome(stderr io.Writer, l i18n.Locale) (home.Layout, error) {
 	layout, err := home.Resolve(os.Getenv)
-	if err == nil && layout.Notice != "" {
-		fmt.Fprintf(stderr, "%s 当前数据目录：%s\n", layout.Notice, layout.Dir)
+	if notice := layout.LocalizedNotice(l); err == nil && notice != "" {
+		fmt.Fprintln(stderr, l.T("cmd.home.notice", i18n.Data{"Notice": notice, "Dir": layout.Dir}))
 		if layout.LegacyDir != "" {
-			fmt.Fprintf(stderr, "旧草稿和运行记录仍在 %s，可设置 %s 指向此处继续使用。\n", layout.LegacyDir, home.EnvHome)
+			fmt.Fprintln(stderr, l.T("cmd.home.legacy", i18n.Data{"Dir": layout.LegacyDir, "Env": home.EnvHome}))
 		}
 	}
 	return layout, err
@@ -29,48 +30,50 @@ func resolveHome(stderr io.Writer) (home.Layout, error) {
 
 func bundlesDir(dataDir string) string { return filepath.Join(dataDir, "bundles") }
 
-func addBundleCommands(root *cobra.Command) {
-	list := &cobra.Command{Use: "list", Short: "列出正式规则包", Args: cobra.NoArgs, RunE: listBundles}
-	info := &cobra.Command{Use: "info", Short: "查看工具、数据目录和规则包数量", Args: cobra.NoArgs, RunE: showInfo}
-	show := &cobra.Command{Use: "show <规则名>", Short: "查看规则包的规范、规则和用例", Args: cobra.ExactArgs(1)}
-	del := &cobra.Command{Use: "delete <规则名>", Short: "删除主规则包，保留草稿、运行记录和其他副本", Args: cobra.ExactArgs(1)}
+func addBundleCommands(root *cobra.Command, l i18n.Locale) {
+	list := &cobra.Command{Use: "list", Short: l.T("cmd.list.short"), Args: cobra.NoArgs, RunE: listBundles}
+	info := &cobra.Command{Use: "info", Short: l.T("cmd.info.short"), Args: cobra.NoArgs, RunE: showInfo}
+	show := &cobra.Command{Use: "show " + l.T("cmd.rule_name"), Short: l.T("cmd.show.short"), Args: cobra.ExactArgs(1)}
+	del := &cobra.Command{Use: "delete " + l.T("cmd.rule_name"), Short: l.T("cmd.delete.short"), Args: cobra.ExactArgs(1)}
 	var yes bool
-	del.Flags().BoolVar(&yes, "yes", false, "跳过删除确认（非交互运行时必填）")
+	del.Flags().BoolVar(&yes, "yes", false, l.T("cmd.delete.yes"))
 	for _, c := range []*cobra.Command{show, del} {
 		c.RunE = func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			if !rule.ValidID(id) {
-				return fmt.Errorf("无效的规则名 %q", id)
+				return i18n.NewError("cmd.invalid_id", i18n.Data{"ID": id})
 			}
-			layout, err := resolveHome(cmd.ErrOrStderr())
+			locale := i18n.From(cmd.Context())
+			layout, err := resolveHome(cmd.ErrOrStderr(), locale)
 			if err != nil {
 				return err
 			}
 			dir := filepath.Join(bundlesDir(layout.Dir), id)
 			b, err := bundle.Load(dir)
 			if err != nil {
-				return fmt.Errorf("读取规则包 %s 失败：%w", dir, err)
+				return i18n.Wrap(err, "cmd.bundle.read", i18n.Data{"Dir": dir})
 			}
 			meta, err := b.Meta()
 			if err != nil {
 				return err
 			}
 			if meta.ID != id {
-				return fmt.Errorf("规则包目录 %s 与规则名 %s 不一致", dir, meta.ID)
+				return i18n.NewError("cmd.bundle.mismatch", i18n.Data{"Dir": dir, "ID": meta.ID})
 			}
 			if cmd == show {
-				_, err := fmt.Fprintf(cmd.OutOrStdout(), "规则包：%s\n\n# spec.md\n%s\n\n# rule.yml\n%s\n# test.yml\n%s\n",
-					dir, b.Spec, b.RuleYAML, b.TestsYAML)
+				title := locale.T("cmd.show.title", i18n.Data{"Dir": dir})
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n\n# spec.md\n%s\n\n# rule.yml\n%s\n# test.yml\n%s\n",
+					title, b.Spec, b.RuleYAML, b.TestsYAML)
 				return err
 			}
 			if !yes {
 				if !stdinIsTerminal() {
-					return errors.New("非交互删除规则包需要明确指定 --yes")
+					return i18n.NewError("cmd.delete.requires_yes")
 				}
-				prompt := tui.Terminal{In: cmd.InOrStdin(), Out: cmd.ErrOrStderr()}
-				key, err := prompt.Choose("确认删除规则包 "+dir+"？", []ask.Choice{
-					{Key: "cancel", Label: "取消（保留规则包）"},
-					{Key: "delete", Label: "确认删除"},
+				prompt := tui.Terminal{In: cmd.InOrStdin(), Out: cmd.ErrOrStderr(), Locale: locale}
+				key, err := prompt.Choose(locale.T("cmd.delete.confirm", i18n.Data{"Dir": dir}), []ask.Choice{
+					{Key: "cancel", Label: locale.T("cmd.delete.cancel")},
+					{Key: "delete", Label: locale.T("cmd.delete.accept")},
 				})
 				if errors.Is(err, ask.ErrCanceled) {
 					return nil
@@ -82,7 +85,7 @@ func addBundleCommands(root *cobra.Command) {
 			if err := bundle.Delete(dir); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "已删除规则包 %s\n", id)
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), locale.T("cmd.delete.done", i18n.Data{"ID": id}))
 			return err
 		}
 	}
@@ -90,7 +93,8 @@ func addBundleCommands(root *cobra.Command) {
 }
 
 func listBundles(cmd *cobra.Command, _ []string) error {
-	layout, err := resolveHome(cmd.ErrOrStderr())
+	l := i18n.From(cmd.Context())
+	layout, err := resolveHome(cmd.ErrOrStderr(), l)
 	if err != nil {
 		return err
 	}
@@ -100,7 +104,7 @@ func listBundles(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if len(ids) == 0 {
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "暂无规则包")
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), l.T("cmd.list.empty"))
 		return err
 	}
 	for _, id := range ids {
@@ -120,28 +124,34 @@ func listBundles(cmd *cobra.Command, _ []string) error {
 }
 
 func showInfo(cmd *cobra.Command, _ []string) error {
-	l, err := home.Resolve(os.Getenv)
+	l := i18n.From(cmd.Context())
+	layout, err := home.Resolve(os.Getenv)
 	if err != nil {
 		return err
 	}
-	ids, err := bundle.List(bundlesDir(l.Dir))
+	ids, err := bundle.List(bundlesDir(layout.Dir))
 	if err != nil {
 		return err
 	}
-	store := draftStore(l.Dir)
+	store := draftStore(layout.Dir)
 	drafts, err := store.List()
 	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "VicRuleForge %s\n程序目录：%s\n数据目录：%s\n全局配置：%s\n", version, l.InstallDir, l.Dir, modelFiles("", l)[1])
-	if l.Notice != "" {
-		fmt.Fprintln(out, l.Notice)
+	fmt.Fprintln(out, l.T("cmd.info.install", i18n.Data{
+		"Version": version, "Install": layout.InstallDir, "Data": layout.Dir, "Config": modelFiles("", layout)[1],
+	}))
+	if notice := layout.LocalizedNotice(l); notice != "" {
+		fmt.Fprintln(out, notice)
 	}
-	if l.LegacyDir != "" {
-		fmt.Fprintf(out, "旧数据目录：%s（可设置 %s 指向此处继续使用）\n", l.LegacyDir, home.EnvHome)
+	if layout.LegacyDir != "" {
+		fmt.Fprintln(out, l.T("cmd.info.legacy", i18n.Data{"Dir": layout.LegacyDir, "Env": home.EnvHome}))
 	}
-	fmt.Fprintf(out, "规则目录：%s\n草稿目录：%s\n运行记录：%s\n", bundlesDir(l.Dir), store.Dir, filepath.Join(l.Dir, "runs"))
-	_, err = fmt.Fprintf(out, "已有规则：%d 条\n未完成草稿：%d 条\n", len(ids), len(drafts))
+	fmt.Fprintln(out, l.T("cmd.info.paths", i18n.Data{
+		"Bundles": bundlesDir(layout.Dir), "Drafts": store.Dir, "Runs": filepath.Join(layout.Dir, "runs"),
+	}))
+	_, err = fmt.Fprintf(out, "%s\n%s\n", l.T("cmd.info.bundles", i18n.Data{"Count": len(ids)}),
+		l.T("cmd.info.drafts", i18n.Data{"Count": len(drafts)}))
 	return err
 }

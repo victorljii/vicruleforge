@@ -3,10 +3,9 @@ package stages
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/rule"
 	"github.com/victorljii/vicruleforge/prompts"
@@ -31,16 +30,19 @@ type UnexpressibleError struct {
 	Reason string
 }
 
-func (e *UnexpressibleError) Error() string {
-	return "这条规范不能写成 AST 规则：" + e.Reason
+func (e *UnexpressibleError) Error() string { return e.Localize(i18n.Locale{}) }
+
+func (e *UnexpressibleError) Localize(l i18n.Locale) string {
+	return l.T("stages.unexpressible", i18n.Data{"Reason": e.Reason})
 }
 
 func Triage(ctx context.Context, d *Deps, s *Session, o Overrides) error {
 	prompt, err := prompts.Render("triage.tmpl", map[string]any{
-		"Lang": d.Lang.ID(),
-		"Spec": s.Spec,
-		"Bad":  s.Codes(ExpectInvalid, OriginUser),
-		"Good": s.Codes(ExpectValid, OriginUser),
+		"Locale": i18n.From(ctx).Tag(),
+		"Lang":   d.Lang.ID(),
+		"Spec":   s.Spec,
+		"Bad":    s.Codes(ExpectInvalid, OriginUser),
+		"Good":   s.Codes(ExpectValid, OriginUser),
 	})
 	if err != nil {
 		return err
@@ -67,9 +69,21 @@ func Triage(ctx context.Context, d *Deps, s *Session, o Overrides) error {
 		Message:  t.Message,
 	}
 	if p := s.Meta.Validate(); len(p) > 0 {
-		return fmt.Errorf("规则元信息不合法：%w", p)
+		return i18n.Wrap(p, "stages.invalid_meta")
 	}
 	return nil
+}
+
+type triageProblems []error
+
+func (p triageProblems) Error() string { return p.Localize(i18n.Locale{}) }
+
+func (p triageProblems) Localize(l i18n.Locale) string {
+	messages := make([]string, len(p))
+	for i, err := range p {
+		messages[i] = l.Error(err)
+	}
+	return strings.Join(messages, l.T("stages.problem_separator"))
 }
 
 func validateTriage(t TriageResult) error {
@@ -77,27 +91,27 @@ func validateTriage(t TriageResult) error {
 	case "expressible", "partial":
 	case "unexpressible":
 		if strings.TrimSpace(t.Reason) == "" {
-			return errors.New("reason 不能为空")
+			return i18n.NewError("stages.empty_reason")
 		}
 		return nil
 	default:
-		return fmt.Errorf("verdict %q 不合法", t.Verdict)
+		return i18n.NewError("stages.invalid_verdict", i18n.Data{"Verdict": t.Verdict})
 	}
-	var p []string
+	var p triageProblems
 	if strings.TrimSpace(t.Reason) == "" {
-		p = append(p, "reason 不能为空")
+		p = append(p, i18n.NewError("stages.empty_reason"))
 	}
 	if !rule.ValidID(t.RuleID) {
-		p = append(p, fmt.Sprintf("rule_id %q 只能包含小写字母、数字和连字符", t.RuleID))
+		p = append(p, i18n.NewError("stages.invalid_rule_id", i18n.Data{"ID": t.RuleID}))
 	}
 	if !rule.ValidSeverity(t.Severity) {
-		p = append(p, fmt.Sprintf("severity %q 不合法", t.Severity))
+		p = append(p, i18n.NewError("stages.invalid_severity", i18n.Data{"Severity": t.Severity}))
 	}
 	if strings.TrimSpace(t.Message) == "" {
-		p = append(p, "message 不能为空")
+		p = append(p, i18n.NewError("stages.empty_message"))
 	}
 	if len(p) > 0 {
-		return errors.New(strings.Join(p, "；"))
+		return p
 	}
 	return nil
 }

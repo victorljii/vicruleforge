@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/internal/stages"
@@ -98,8 +99,9 @@ func TestTriageFailsAfterTwoBadOutputs(t *testing.T) {
 
 func TestTriageRejectsInvalidOverride(t *testing.T) {
 	d := &stages.Deps{LLM: llm.NewScripted().Add("triage", triageOK), Lang: golang.New()}
-	err := stages.Triage(context.Background(), d, triageSession(), stages.Overrides{RuleID: "Bad ID"})
-	if err == nil || !strings.Contains(err.Error(), "规则 ID") {
+	zh, _ := i18n.Match("zh-CN")
+	err := stages.Triage(i18n.With(t.Context(), zh), d, triageSession(), stages.Overrides{RuleID: "Bad ID"})
+	if err == nil || !strings.Contains(zh.Error(err), "规则 ID") {
 		t.Fatalf("err = %v", err)
 	}
 }

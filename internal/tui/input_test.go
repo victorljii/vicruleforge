@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 type clock struct{ t time.Time }
@@ -18,7 +19,7 @@ func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
 func newTestInput(spec ask.Text, base string) (inputModel, *clock) {
 	c := &clock{t: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)}
-	m := newInput(spec, base)
+	m := Terminal{Base: base}.newInput(spec)
 	m.now = c.now
 	return m, c
 }
@@ -173,8 +174,25 @@ func TestInputValidationKeepsPromptOpen(t *testing.T) {
 func TestInputCtrlCCancels(t *testing.T) {
 	m, _ := newTestInput(ask.Text{Title: "t"}, t.TempDir())
 	m, cmd := send(t, m, tea.KeyMsg{Type: tea.KeyCtrlC})
-	if !m.canceled || !isQuit(cmd) {
-		t.Fatal("Ctrl+C 应当取消")
+	if !m.canceled || !isQuit(cmd) || !strings.Contains(m.View(), "(canceled)") {
+		t.Fatalf("Ctrl+C 应当取消：%s", m.View())
+	}
+}
+
+func TestChineseTerminal(t *testing.T) {
+	zh, _ := i18n.Match("zh-CN")
+	term := Terminal{Locale: zh}
+	if _, err := term.Choose("test", nil); err == nil || zh.Error(err) != "没有可选项" {
+		t.Fatalf("err=%v", err)
+	}
+	m := term.newInput(ask.Text{Validate: func(string) error { return ask.ErrCanceled }})
+	m, _ = send(t, m, enter)
+	if !strings.Contains(m.View(), "已取消") {
+		t.Fatalf("validation: %s", m.View())
+	}
+	m.showCands, m.cands = true, make([]Candidate, 9)
+	if !strings.Contains(m.View(), "共 9 项") {
+		t.Fatalf("completion: %s", m.View())
 	}
 }
 
@@ -191,6 +209,10 @@ func TestInputSingleLineSubmitsImmediately(t *testing.T) {
 }
 
 func TestSummarize(t *testing.T) {
+	zh, _ := i18n.Match("zh-CN")
+	if got := summarize(i18n.Locale{}, "规范\nabc"); got != "规范 … (2 lines)" {
+		t.Fatalf("summary=%q", got)
+	}
 	tests := map[string]string{
 		"":                      "（空）",
 		"a":                     "a",
@@ -198,7 +220,7 @@ func TestSummarize(t *testing.T) {
 		strings.Repeat("x", 70): strings.Repeat("x", 60) + "…",
 	}
 	for in, want := range tests {
-		if got := summarize(in); got != want {
+		if got := summarize(zh, in); got != want {
 			t.Errorf("summarize(%q) = %q, want %q", in, got, want)
 		}
 	}

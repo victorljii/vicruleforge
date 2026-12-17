@@ -2,10 +2,11 @@
 package home
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 const EnvHome = "VICRULEFORGE_HOME"
@@ -13,6 +14,20 @@ const EnvHome = "VICRULEFORGE_HOME"
 // Layout 区分程序安装位置和本次使用的数据目录。LegacyDir 仅提示旧数据，不迁移文件。
 type Layout struct {
 	Dir, InstallDir, LegacyDir, Notice string
+	noticeID                           string
+}
+
+func (layout *Layout) setNotice(id string) {
+	layout.noticeID = id
+	layout.Notice = layout.LocalizedNotice(i18n.Locale{})
+}
+
+// LocalizedNotice 返回本次执行语言下的提示；Notice 保留默认英文文案。
+func (layout Layout) LocalizedNotice(l i18n.Locale) string {
+	if layout.noticeID == "" {
+		return layout.Notice
+	}
+	return l.T(layout.noticeID)
 }
 
 // Dir 只返回 Resolve 选定的数据目录。
@@ -42,24 +57,24 @@ func resolve(getenv func(string) string, exe string, userConfigDir func() (strin
 	base, err := userConfigDir()
 	switch {
 	case layout.InstallDir == "":
-		layout.Notice = "无法定位程序，已回退到用户配置目录。"
+		layout.setNotice("home.executable_missing")
 	case sharedInstall(layout.InstallDir, getenv):
-		layout.Notice = "程序安装在系统或共享目录，已回退到用户配置目录。"
+		layout.setNotice("home.shared_install")
 	case !canWrite(layout.InstallDir):
-		layout.Notice = "安装目录不可写，已回退到用户配置目录。"
+		layout.setNotice("home.read_only")
 	default:
 		layout.Dir = layout.InstallDir
 		if err == nil {
 			old := filepath.Join(base, "vicruleforge")
 			if hasLegacyData(old) && !sameDir(old, layout.Dir) {
 				layout.LegacyDir = old
-				layout.Notice = "用户配置目录中有旧数据，未自动迁移。"
+				layout.setNotice("home.legacy_data")
 			}
 		}
 		return layout, nil
 	}
 	if err != nil {
-		return Layout{}, fmt.Errorf("找不到用户配置目录，请用环境变量 %s 指定数据目录：%w", EnvHome, err)
+		return Layout{}, i18n.Wrap(err, "home.config_missing", i18n.Data{"Env": EnvHome})
 	}
 	layout.Dir = filepath.Join(base, "vicruleforge")
 	return layout, nil

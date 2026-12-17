@@ -2,10 +2,14 @@ package evalset_test
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
 	"github.com/victorljii/vicruleforge/internal/evalset"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/rule"
 	"github.com/victorljii/vicruleforge/internal/stages"
@@ -26,6 +30,32 @@ func TestLoad(t *testing.T) {
 			len(c.HoldoutInvalid) == 0 || len(c.HoldoutValid) == 0 {
 			t.Errorf("用例 %s 不完整：%+v", c.Name, c)
 		}
+	}
+}
+
+func TestLoadCaseErrors(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "用例A")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := evalset.Load(root)
+	var cause *os.PathError
+	if !errors.As(err, &cause) || !errors.Is(err, os.ErrNotExist) || err.Error() != "failed to read case 用例A: "+cause.Error() {
+		t.Errorf("missing file: %v", err)
+	}
+	for _, name := range []string{"spec.md", "golden.yml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = evalset.Load(root)
+	if err == nil || err.Error() != "failed to read case 用例A: missing spec.md or bad*.go" {
+		t.Fatalf("incomplete case: %v", err)
+	}
+	zh, _ := i18n.Match("zh-CN")
+	if got := zh.Error(err); got != "读取用例 用例A 失败：缺少 spec.md 或 bad*.go" {
+		t.Fatalf("zh-CN = %q", got)
 	}
 }
 

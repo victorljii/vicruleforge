@@ -16,8 +16,8 @@ func TestScriptedReturnsInOrderPerStage(t *testing.T) {
 			t.Fatalf("%s: %q, %v", want.stage, resp.Content, err)
 		}
 	}
-	if _, err := s.Complete(ctx, llm.Request{Stage: "a"}); err == nil {
-		t.Fatal("预设响应用完后应当报错")
+	if _, err := s.Complete(ctx, llm.Request{Stage: "a"}); err == nil || err.Error() != "Scripted: no more responses for stage a" {
+		t.Fatalf("err = %v", err)
 	}
 	if len(s.Requests) != 4 {
 		t.Fatalf("Requests = %d", len(s.Requests))

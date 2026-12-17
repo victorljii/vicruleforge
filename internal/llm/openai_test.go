@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/llm"
 )
 
@@ -104,6 +105,24 @@ func TestCompleteGivesUpAfterMaxRetries(t *testing.T) {
 	var he *llm.HTTPError
 	if !errors.As(err, &he) || he.Status != http.StatusBadGateway || calls.Load() != 4 {
 		t.Fatalf("err = %v, calls = %d", err, calls.Load())
+	}
+	if err.Error() != "model service returned 502: boom\n" {
+		t.Fatalf("err = %q", err)
+	}
+	zh, _ := i18n.Match("zh-CN")
+	if got := zh.Error(err); got != "模型服务返回 502：boom\n" || he.Body != "boom\n" {
+		t.Fatalf("zh-CN = %q, body = %q", got, he.Body)
+	}
+}
+
+func TestCompleteInvalidResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer srv.Close()
+	_, err := newClient(srv.URL).Complete(t.Context(), req)
+	if err == nil || err.Error() != "model service response contains no choices" {
+		t.Fatalf("err = %v", err)
 	}
 }
 

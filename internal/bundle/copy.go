@@ -1,8 +1,9 @@
 package bundle
 
 import (
-	"fmt"
 	"path/filepath"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // CopyDir 解析额外副本的位置。空返回值表示与主包相同，无需再写。
@@ -20,7 +21,7 @@ func CopyDir(primary, parent, id string) (string, error) {
 			return "", nil
 		}
 		if filepath.IsLocal(rel) {
-			return "", fmt.Errorf("不能在主规则包 %s 内保存额外副本", src)
+			return "", i18n.NewError("bundle.nested_copy", i18n.Data{"Dir": src})
 		}
 	}
 	return dst, nil

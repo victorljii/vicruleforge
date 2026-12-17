@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 func TestDirPrefersEnv(t *testing.T) {
@@ -59,7 +61,7 @@ func TestPortableLayout(t *testing.T) {
 				if got.LegacyDir != "" || got.Notice != "" {
 					t.Fatalf("不应提示旧数据：%+v", got)
 				}
-			} else if got.LegacyDir != old || !strings.Contains(got.Notice, "旧") {
+			} else if got.LegacyDir != old || !strings.Contains(got.Notice, "Legacy data") {
 				t.Fatalf("未提示旧数据：%+v", got)
 			}
 			if entries, err := os.ReadDir(install); err != nil || len(entries) != 0 {
@@ -130,7 +132,7 @@ func TestFallbackToUserConfig(t *testing.T) {
 				return false
 			}
 			got, err := resolve(getenv, filepath.Join(dir, "app"), configDir(base), probe)
-			if err != nil || got.Dir != filepath.Join(base, "vicruleforge") || got.InstallDir != dir || got.LegacyDir != "" || !strings.Contains(got.Notice, "用户") {
+			if err != nil || got.Dir != filepath.Join(base, "vicruleforge") || got.InstallDir != dir || got.LegacyDir != "" || !strings.Contains(got.Notice, "user configuration directory") {
 				t.Fatalf("got %+v, err %v", got, err)
 			}
 		})
@@ -159,7 +161,14 @@ func TestUserConfigOnlyRequiredForFallback(t *testing.T) {
 func TestMissingExecutableDoesNotProbeWorkingDir(t *testing.T) {
 	base := t.TempDir()
 	got, err := resolve(emptyEnv, "", configDir(base), nil)
-	if err != nil || got.Dir != filepath.Join(base, "vicruleforge") || got.InstallDir != "" || got.Notice == "" {
+	if err != nil || got.Dir != filepath.Join(base, "vicruleforge") || got.InstallDir != "" || got.Notice != "Cannot locate the executable. Using the user configuration directory." {
 		t.Fatalf("got %+v, err %v", got, err)
+	}
+	zh, _ := i18n.Match("zh-CN")
+	if got.LocalizedNotice(zh) != "无法定位程序，已回退到用户配置目录。" || got.LocalizedNotice(i18n.Locale{}) != got.Notice {
+		t.Fatalf("Chinese notice = %q, English notice = %q", got.LocalizedNotice(zh), got.Notice)
+	}
+	if notice := (Layout{Notice: "custom"}).LocalizedNotice(zh); notice != "custom" {
+		t.Fatalf("custom notice = %q", notice)
 	}
 }

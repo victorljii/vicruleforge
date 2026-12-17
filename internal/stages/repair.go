@@ -3,9 +3,10 @@ package stages
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"strings"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/llm"
 	"github.com/victorljii/vicruleforge/prompts"
 )
@@ -15,14 +16,42 @@ type repairOutput struct {
 	Rationale    string `json:"rationale"`
 }
 
-// Repair 根据最近一次失败的校验结果修改规则主体。用例集保持不变。
+// 被拒绝的规则没有执行用例，不能用空的 Failures 覆盖最近一次实际扫描的结果。
+func lastTestedFailures(attempts []Attempt) []Failure {
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if len(attempts[i].Problems) == 0 {
+			return attempts[i].Failures
+		}
+	}
+	return nil
+}
+
+// 仅概括此前的校验结果，避免反复发送完整规则和语法树。
+func repairHistory(previous []Attempt) []string {
+	var history []string
+	for i := max(0, len(previous)-3); i < len(previous); i++ {
+		a := &previous[i]
+		if len(a.Problems) != 0 {
+			history = append(history, fmt.Sprintf("Check %d rejected: %.240s", i+1, a.Problems[0]))
+			continue
+		}
+		var details []string
+		for _, f := range a.Failures[:min(5, len(a.Failures))] {
+			details = append(details, string(f.Kind)+" "+f.Case)
+		}
+		history = append(history, fmt.Sprintf("Check %d: %d failures (%s)", i+1, len(a.Failures), strings.Join(details, ", ")))
+	}
+	return history
+}
+
+// Repair 根据当前规则与最近一次实际扫描的失败用例修改规则主体。用例集保持不变。
 func Repair(ctx context.Context, d *Deps, s *Session) error {
 	a := s.LastAttempt()
 	if a == nil || a.Passed() {
-		return errors.New("Repair 需要一次失败的校验结果")
+		return i18n.NewError("stages.repair_requires_failure")
 	}
 	var failing []caseView
-	for _, f := range a.Failures {
+	for _, f := range lastTestedFailures(s.Attempts) {
 		c := s.Case(f.Case)
 		if err := ensureAST(ctx, d, c); err != nil {
 			return err
@@ -36,8 +65,11 @@ func Repair(ctx context.Context, d *Deps, s *Session) error {
 		failing = append(failing, v)
 	}
 	prompt, err := prompts.Render("repair.tmpl", map[string]any{
-		"Lang": d.Lang.ID(), "Spec": s.Spec, "Hints": d.Lang.PromptHints(),
+		"Locale": i18n.From(ctx).Tag(),
+		"Lang":   d.Lang.ID(), "Spec": s.Spec, "Hints": d.Lang.PromptHints(),
 		"RuleBody": strings.TrimRight(a.RuleBody, "\n"), "Problems": a.Problems, "Failing": failing,
+		"History": repairHistory(s.Attempts[:len(s.Attempts)-1]), "RepairHint": s.RepairHint,
+		"Rationale": s.Rationale,
 	})
 	if err != nil {
 		return err
@@ -52,7 +84,7 @@ func Repair(ctx context.Context, d *Deps, s *Session) error {
 	var out repairOutput
 	validate := func() error {
 		if strings.TrimSpace(out.RuleBodyYAML) == "" {
-			return errors.New("rule_body_yaml 不能为空")
+			return i18n.NewError("stages.empty_rule_body")
 		}
 		return nil
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/pipeline"
 	"github.com/victorljii/vicruleforge/internal/stages"
 	"github.com/victorljii/vicruleforge/internal/wizard"
@@ -29,10 +30,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	root := newRootCmd(stdout, stderr)
+	l, findErr := commandLocale(root, args, stderr)
+	if l.Tag() != (i18n.Locale{}).Tag() {
+		root = localizedRoot(stdout, stderr, l)
+	}
 	root.SetArgs(args)
-	if err := root.ExecuteContext(ctx); err != nil {
+	if err := root.ExecuteContext(i18n.With(ctx, l)); err != nil {
+		// Cobra also registers hidden completion commands at execution time.
+		if findErr != nil {
+			err = findErr
+		}
 		if !errors.Is(err, wizard.ErrAborted) {
-			fmt.Fprintln(stderr, "错误：", err)
+			fmt.Fprintln(stderr, l.T("cli.error", i18n.Data{"Err": l.Error(err)}))
 		}
 		return exitCode(err)
 	}

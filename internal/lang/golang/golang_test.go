@@ -1,6 +1,8 @@
 package golang_test
 
 import (
+	"errors"
+	"go/scanner"
 	"strings"
 	"testing"
 
@@ -44,10 +46,15 @@ func TestNormalizeKeepsNumericLiteralSpelling(t *testing.T) {
 
 func TestNormalizeErrors(t *testing.T) {
 	g := golang.New()
-	for _, in := range []string{"", "   \n", "func f( {"} {
-		if _, err := g.Normalize(in); err == nil {
-			t.Errorf("Normalize(%q) 应当返回错误", in)
+	for _, in := range []string{"", "   \n"} {
+		if _, err := g.Normalize(in); err == nil || err.Error() != "code snippet is empty" {
+			t.Errorf("Normalize(%q): %v", in, err)
 		}
+	}
+	_, err := g.Normalize("func f( {")
+	var cause scanner.ErrorList
+	if !errors.As(err, &cause) || err.Error() != "failed to parse the completed snippet: "+cause.Error() {
+		t.Fatalf("invalid Go: %v", err)
 	}
 }
 

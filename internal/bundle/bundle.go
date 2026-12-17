@@ -4,7 +4,6 @@ package bundle
 import (
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
@@ -28,7 +28,7 @@ func decode(text string, dst any) error {
 		return err
 	}
 	if err := d.Decode(new(yaml.Node)); err != io.EOF {
-		return errors.New("只允许一份 YAML 文档")
+		return i18n.NewError("bundle.single_document")
 	}
 	return nil
 }
@@ -40,13 +40,13 @@ func (b Bundle) Meta() (rule.Meta, error) {
 		Rule      map[string]any `yaml:"rule"`
 	}
 	if err := decode(b.RuleYAML, &doc); err != nil {
-		return rule.Meta{}, fmt.Errorf("解析 rule.yml：%w", err)
+		return rule.Meta{}, i18n.Wrap(err, "bundle.parse_file", i18n.Data{"File": "rule.yml"})
 	}
 	if p := doc.Validate(); len(p) != 0 {
-		return rule.Meta{}, fmt.Errorf("rule.yml：%w", p)
+		return rule.Meta{}, i18n.Wrap(p, "bundle.invalid_rule")
 	}
 	if len(doc.Rule) == 0 {
-		return rule.Meta{}, errors.New("rule.yml 缺少规则主体")
+		return rule.Meta{}, i18n.NewError("bundle.missing_rule")
 	}
 	return doc.Meta, nil
 }
@@ -55,7 +55,7 @@ func (b Bundle) Meta() (rule.Meta, error) {
 func (b Bundle) Tests() (rule.TestFile, error) {
 	var tests rule.TestFile
 	if err := decode(b.TestsYAML, &tests); err != nil {
-		return rule.TestFile{}, fmt.Errorf("解析 test.yml：%w", err)
+		return rule.TestFile{}, i18n.Wrap(err, "bundle.parse_file", i18n.Data{"File": "test.yml"})
 	}
 	return tests, nil
 }
@@ -70,10 +70,10 @@ func (b Bundle) validate() (string, error) {
 		return "", err
 	}
 	if tests.ID != meta.ID {
-		return "", fmt.Errorf("test.yml 的 ID %q 与 rule.yml 的 ID %q 不一致", tests.ID, meta.ID)
+		return "", i18n.NewError("bundle.test_id_mismatch", i18n.Data{"TestID": tests.ID, "RuleID": meta.ID})
 	}
 	if strings.TrimSpace(b.Spec) == "" {
-		return "", errors.New("spec.md 不能为空")
+		return "", i18n.NewError("bundle.empty_spec")
 	}
 	return meta.ID, nil
 }
@@ -81,7 +81,7 @@ func (b Bundle) validate() (string, error) {
 // 检查目录及其上级，避免沿链接读写其他位置；允许新建路径尚不存在。
 func checkDir(dir string) error {
 	if dir == "" {
-		return errors.New("目录不能为空")
+		return i18n.NewError("bundle.empty_dir")
 	}
 	path, err := filepath.Abs(dir)
 	if err != nil {
@@ -96,7 +96,7 @@ func checkDir(dir string) error {
 			return err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s 不是普通目录", path)
+			return i18n.NewError("bundle.invalid_dir", i18n.Data{"Path": path})
 		}
 	}
 	return nil
@@ -127,7 +127,7 @@ func load(dir, wantID string) (Bundle, error) {
 			return Bundle{}, err
 		}
 		if !info.Mode().IsRegular() {
-			return Bundle{}, fmt.Errorf("%s 不是普通文件", names[i])
+			return Bundle{}, i18n.NewError("bundle.invalid_file", i18n.Data{"Path": names[i]})
 		}
 		data, err := root.ReadFile(names[i])
 		if err != nil {
@@ -140,7 +140,7 @@ func load(dir, wantID string) (Bundle, error) {
 		return Bundle{}, err
 	}
 	if wantID != "" && id != wantID {
-		return Bundle{}, fmt.Errorf("规则包 ID %q 与预期的 %q 不一致", id, wantID)
+		return Bundle{}, i18n.NewError("bundle.id_mismatch", i18n.Data{"ID": id, "Expected": wantID})
 	}
 	return b, nil
 }
@@ -187,7 +187,7 @@ func (b Bundle) Save(dir string, overwrite bool) (err error) {
 	var old Bundle
 	if !create && (overwrite || len(entries) != 0) {
 		if !overwrite {
-			return fmt.Errorf("%s：%w", dir, os.ErrExist)
+			return i18n.Wrap(os.ErrExist, "bundle.exists", i18n.Data{"Dir": dir})
 		}
 		old, err = existing(dir, entries, id)
 		if err != nil {
@@ -204,7 +204,7 @@ func (b Bundle) Save(dir string, overwrite bool) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, removeFiles(stage))
+			err = withRollback(err, removeFiles(stage))
 		}
 	}()
 	if err := b.write(stage, false); err != nil {
@@ -218,7 +218,7 @@ func (b Bundle) Save(dir string, overwrite bool) (err error) {
 
 func existing(dir string, entries []os.DirEntry, id string) (Bundle, error) {
 	if len(entries) != len(names) {
-		return Bundle{}, fmt.Errorf("%s 必须且只能包含 rule.yml、test.yml 和 spec.md", dir)
+		return Bundle{}, i18n.NewError("bundle.unexpected_files", i18n.Data{"Dir": dir})
 	}
 	return load(dir, id)
 }
@@ -240,6 +240,22 @@ func Delete(dir string) error {
 	return old.swap(dir, "")
 }
 
+// errors.Join 的 Error() 会固定为英文。保留两个原因，展示时再分别翻译。
+type rollbackError struct{ cause, rollback error }
+
+func (e *rollbackError) Unwrap() []error { return []error{e.cause, e.rollback} }
+func (e *rollbackError) Error() string   { return e.Localize(i18n.Locale{}) }
+func (e *rollbackError) Localize(l i18n.Locale) string {
+	return l.Error(e.cause) + "\n" + l.Error(e.rollback)
+}
+
+func withRollback(cause, rollback error) error {
+	if rollback == nil {
+		return cause
+	}
+	return &rollbackError{cause, rollback}
+}
+
 // 先移走旧目录；发布或清理失败时恢复原包。空 next 表示删除。
 func (b Bundle) swap(dir, next string) error {
 	old := filepath.Join(filepath.Dir(dir), ".old-"+rand.Text())
@@ -252,30 +268,30 @@ func (b Bundle) swap(dir, next string) error {
 		var current Bundle
 		current, err = existing(old, entries, "")
 		if err == nil && current != b {
-			err = errors.New("原规则包已变更")
+			err = i18n.NewError("bundle.source_changed")
 		}
 	} else if err == nil && len(entries) != 0 {
 		err = os.ErrExist
 	}
 	if err != nil {
-		return errors.Join(err, os.Rename(old, dir))
+		return withRollback(err, os.Rename(old, dir))
 	}
 	if next != "" {
 		if err := os.Rename(next, dir); err != nil {
-			return errors.Join(err, os.Rename(old, dir))
+			return withRollback(err, os.Rename(old, dir))
 		}
 	}
 	if err := removeFiles(old); err != nil {
 		// 清理可能已部分完成，只补回已移除的文件。
 		if b != (Bundle{}) {
-			err = errors.Join(err, b.write(old, true))
+			err = withRollback(err, b.write(old, true))
 		}
 		if next != "" {
 			if undo := os.Rename(dir, next); undo != nil {
-				return errors.Join(err, undo)
+				return withRollback(err, undo)
 			}
 		}
-		return errors.Join(err, os.Rename(old, dir))
+		return withRollback(err, os.Rename(old, dir))
 	}
 	return nil
 }

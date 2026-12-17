@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -43,8 +44,11 @@ func TestChooseDigit(t *testing.T) {
 
 func TestChooseCtrlC(t *testing.T) {
 	m := chooseModel{title: "t", choices: testChoices}
+	if !strings.Contains(m.View(), "Enter") {
+		t.Fatalf("navigation: %s", m.View())
+	}
 	m, cmd := sendChoose(m, tea.KeyMsg{Type: tea.KeyCtrlC})
-	if !m.canceled || !isQuit(cmd) {
-		t.Fatal("Ctrl+C 应当取消")
+	if !m.canceled || !isQuit(cmd) || !strings.Contains(m.View(), "(canceled)") {
+		t.Fatalf("Ctrl+C 应当取消：%s", m.View())
 	}
 }

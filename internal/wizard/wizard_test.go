@@ -12,6 +12,7 @@ import (
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/lang/golang"
 	"github.com/victorljii/vicruleforge/internal/lang/jvm"
@@ -24,11 +25,13 @@ import (
 type step struct {
 	title string
 	reply string
+	label string
 	err   error
 }
 
 type fakeAsk struct {
 	t        *testing.T
+	locale   i18n.Locale
 	script   []step
 	i        int
 	rejected []string
@@ -56,7 +59,7 @@ func (f *fakeAsk) Text(spec ask.Text) (string, error) {
 		}
 		if spec.Validate != nil {
 			if err := spec.Validate(s.reply); err != nil {
-				f.rejected = append(f.rejected, err.Error())
+				f.rejected = append(f.rejected, f.locale.Error(err))
 				continue
 			}
 		}
@@ -72,6 +75,9 @@ func (f *fakeAsk) Choose(title string, choices []ask.Choice) (string, error) {
 	}
 	for _, c := range choices {
 		if c.Key == s.reply {
+			if s.label != "" && c.Label != s.label {
+				f.t.Fatalf("key %q: expected %q, got %q", c.Key, s.label, c.Label)
+			}
 			return s.reply, nil
 		}
 	}
@@ -143,6 +149,17 @@ type env struct {
 
 func newEnv(t *testing.T, script ...step) *env {
 	t.Helper()
+	e := defaultEnv(t, script...)
+	zh, ok := i18n.Match("zh-CN")
+	if !ok {
+		t.Fatal("缺少中文翻译")
+	}
+	e.w.Locale, e.ask.locale = zh, zh
+	return e
+}
+
+func defaultEnv(t *testing.T, script ...step) *env {
+	t.Helper()
 	cwd := t.TempDir()
 	bad := "package p\n\nimport \"fmt\"\n\nfunc f() {\n\tfmt.Println(1)\n}\n"
 	if err := os.WriteFile(filepath.Join(cwd, "bad.go"), []byte(bad), 0o644); err != nil {
@@ -177,6 +194,85 @@ func readFile(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestDefaultEnglishWizard(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv(t,
+		step{title: "What should this rule check?", reply: "禁止 fmt.Println"},
+		step{title: "Invalid case #1", reply: ""},
+		step{title: "Invalid case #1", reply: "fmt.Println(1)"},
+		step{title: "Invalid case #2", reply: ""},
+		step{title: "Valid case #1", reply: "?ai"},
+		step{title: "What should we do with this case?", reply: "keep"},
+		step{title: "Kept 1 case", reply: "done"},
+		step{title: "Valid case #2", reply: ""},
+		step{title: "What's next?", reply: "generate", label: "Generate the rule"},
+		step{title: "repair hint", reply: "检查内层 has"},
+	)
+	e.suggest.batches = [][]wizard.Suggestion{{{Title: "保留原文", Code: "log.Println(1)\n"}}}
+	e.w.Generate = func(ctx context.Context, l lang.Language, d draft.Draft) (*draft.Result, error) {
+		hint, err := e.w.AskRepairHint()
+		if err != nil || hint != "检查内层 has" {
+			t.Fatalf("hint=%q err=%v", hint, err)
+		}
+		return nil, ask.ErrCanceled
+	}
+	if err := e.run(t, "no-print", wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	if len(e.ask.rejected) != 1 || !strings.Contains(e.ask.rejected[0], "At least one invalid case") {
+		t.Fatalf("validation: %q", e.ask.rejected)
+	}
+	for _, want := range []string{"Added invalid case #1: pasted, 1 line\n", "保留原文", "Spec: 禁止 fmt.Println", "Draft saved", "vicruleforge new no-print"} {
+		if !strings.Contains(e.out.String(), want) {
+			t.Errorf("missing %q in %s", want, e.out)
+		}
+	}
+	if d, err := e.store.Load("no-print"); err != nil || d.Spec != "禁止 fmt.Println" || len(d.Cases) != 2 {
+		t.Fatalf("draft=%+v err=%v", d, err)
+	}
+}
+
+func TestEnglishResumeAndSave(t *testing.T) {
+	e := defaultEnv(t,
+		step{title: "this draft?", reply: "overwrite", label: "Overwrite the existing draft and start over"},
+		step{title: "Overwrite draft example", reply: "cancel", label: "Cancel and go back"},
+		step{title: "this draft?", reply: "continue", label: "Resume this draft"},
+		step{title: "passed all tests", reply: "save", label: "Save the rule bundle (rule.yml, test.yml, spec.md)"},
+		step{title: "Save an extra copy", reply: "none", label: "No"},
+	)
+	d := readyDraft("example")
+	d.Result = sampleResult(d.ID, "原有提示")
+	saveDraft(t, e.store, d)
+	if err := e.run(t, d.ID, wizard.Seed{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.gen.calls) != 0 || !strings.Contains(e.out.String(), "Saved rule bundle:") ||
+		readFile(t, filepath.Join(e.w.BundlesDir, d.ID, "rule.yml")) != d.Result.RuleYAML {
+		t.Fatalf("expected unchanged cached result, got %s", e.out)
+	}
+}
+
+func TestResumeChineseFromContext(t *testing.T) {
+	t.Parallel()
+	e := defaultEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue", label: "继续这份草稿"},
+		step{title: "下一步做什么", reply: "quit", label: "退出（保留草稿）"},
+	)
+	d := readyDraft("no-print")
+	d.Spec = "Avoid fmt.Println"
+	saveDraft(t, e.store, d)
+	before := readFile(t, e.store.Path(d.ID))
+	zh, _ := i18n.Match("zh-CN")
+	err := e.w.Run(i18n.With(t.Context(), zh), d.ID, wizard.Seed{})
+	e.ask.done()
+	if !errors.Is(err, wizard.ErrAborted) || !strings.Contains(zh.Error(err), "已中止") {
+		t.Fatalf("err=%v", err)
+	}
+	if !strings.Contains(e.out.String(), "规范：Avoid fmt.Println") || readFile(t, e.store.Path(d.ID)) != before {
+		t.Fatalf("恢复草稿时应保留原文和文件：%s", e.out)
+	}
 }
 
 func TestNewDraftFullFlow(t *testing.T) {
@@ -480,6 +576,23 @@ func TestUnexpressibleThenEditSpec(t *testing.T) {
 	}
 }
 
+func TestRepairHintIsOptionalAndCancelable(t *testing.T) {
+	e := newEnv(t,
+		step{title: "修复提示", reply: "检查内层 has"},
+		step{title: "修复提示", reply: ""},
+		step{title: "修复提示", err: ask.ErrCanceled},
+	)
+	for _, want := range []string{"检查内层 has", ""} {
+		if got, err := e.w.AskRepairHint(); err != nil || got != want {
+			t.Fatalf("hint=%q err=%v", got, err)
+		}
+	}
+	if _, err := e.w.AskRepairHint(); !errors.Is(err, ask.ErrCanceled) {
+		t.Fatalf("取消输入应保留取消信号：%v", err)
+	}
+	e.ask.done()
+}
+
 func TestRepairExhaustedQuitKeepsDraft(t *testing.T) {
 	e := newEnv(t,
 		step{title: "怎么处理这份草稿", reply: "continue"},
@@ -572,7 +685,7 @@ func TestExtraCopyFailurePreservesPrimary(t *testing.T) {
 	d := readyDraft("example")
 	d.Result = sampleResult(d.ID, "ok")
 	saveDraft(t, e.store, d)
-	if err := e.run(t, d.ID, wizard.Seed{}); err == nil || !strings.Contains(err.Error(), "额外副本") {
+	if err := e.run(t, d.ID, wizard.Seed{}); err == nil || !strings.Contains(e.w.Locale.Error(err), "额外副本") {
 		t.Fatalf("应区分额外副本保存失败：%v", err)
 	}
 	if readFile(t, filepath.Join(e.w.BundlesDir, d.ID, "rule.yml")) != d.Result.RuleYAML || e.store.Exists(d.ID) {

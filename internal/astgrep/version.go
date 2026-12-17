@@ -2,9 +2,10 @@ package astgrep
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 const MinVersion = "0.51.3"
@@ -14,17 +15,17 @@ func ParseVersion(out string) ([3]int, error) {
 	var v [3]int
 	f := strings.Fields(out)
 	if len(f) < 2 {
-		return v, fmt.Errorf("无法识别的版本输出：%q", out)
+		return v, i18n.NewError("astgrep.invalid_version_output", i18n.Data{"Output": strconv.Quote(out)})
 	}
 	core, _, _ := strings.Cut(f[1], "-")
 	parts := strings.Split(core, ".")
 	if len(parts) != 3 {
-		return v, fmt.Errorf("无法识别的版本号：%q", f[1])
+		return v, i18n.NewError("astgrep.invalid_version", i18n.Data{"Version": strconv.Quote(f[1])})
 	}
 	for i, p := range parts {
 		n, err := strconv.Atoi(p)
 		if err != nil {
-			return v, fmt.Errorf("无法识别的版本号：%q", f[1])
+			return v, i18n.NewError("astgrep.invalid_version", i18n.Data{"Version": strconv.Quote(f[1])})
 		}
 		v[i] = n
 	}
@@ -53,7 +54,7 @@ func (r *Runner) CheckVersion(ctx context.Context) (string, error) {
 	}
 	min, _ := ParseVersion("ast-grep " + MinVersion)
 	if less(v, min) {
-		return got, fmt.Errorf("%s 低于最低要求 %s", got, MinVersion)
+		return got, i18n.NewError("astgrep.version_too_old", i18n.Data{"Version": got, "MinVersion": MinVersion})
 	}
 	return got, nil
 }

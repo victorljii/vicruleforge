@@ -3,12 +3,11 @@ package stages
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"reflect"
 	"strings"
 
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/llm"
 )
 
@@ -23,7 +22,7 @@ func callJSON(
 	for attempt := 0; ; attempt++ {
 		resp, err := c.Complete(ctx, req)
 		if err != nil {
-			return fmt.Errorf("%s 阶段调用模型失败：%w", req.Stage, err)
+			return i18n.Wrap(err, "stages.model_call", i18n.Data{"Stage": req.Stage})
 		}
 		perr := decodeStrict(resp.Content, out)
 		if perr == nil && validate != nil {
@@ -33,7 +32,7 @@ func callJSON(
 			return nil
 		}
 		if attempt == 1 {
-			return fmt.Errorf("%s 阶段模型输出不合格：%w", req.Stage, perr)
+			return i18n.Wrap(perr, "stages.model_output", i18n.Data{"Stage": req.Stage})
 		}
 		retry := "The output above is invalid: " + perr.Error() +
 			". Reply again with one JSON object that matches the schema and nothing else."
@@ -49,10 +48,10 @@ func decodeStrict(s string, out any) error {
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("JSON 解析失败：%w", err)
+		return i18n.Wrap(err, "stages.json_parse")
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("JSON 后面有多余内容")
+		return i18n.NewError("stages.json_trailing")
 	}
 	return nil
 }

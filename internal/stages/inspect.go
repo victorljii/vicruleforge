@@ -2,7 +2,8 @@ package stages
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // Inspect 为每个用户用例导出语法树。
@@ -24,7 +25,7 @@ func ensureAST(ctx context.Context, d *Deps, c *Case) error {
 	}
 	tree, err := d.AstGrep.DumpAST(ctx, d.Lang.ID(), c.Code)
 	if err != nil {
-		return fmt.Errorf("导出用例 %s 的语法树失败：%w", c.Name, err)
+		return i18n.Wrap(err, "stages.dump_ast", i18n.Data{"Name": c.Name})
 	}
 	c.AST = tree
 	return nil

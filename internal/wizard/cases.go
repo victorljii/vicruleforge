@@ -2,42 +2,35 @@ package wizard
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/caseref"
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 const previewLines = 3
-
-var expectLabel = map[string]string{draft.ExpectInvalid: "违规", draft.ExpectValid: "合规"}
 
 // aiCommand 是用例输入框里触发 AI 生成的指令。
 const aiCommand = "?ai"
 
 // addCases 逐条录入用例，留空提交时结束；违规用例至少要有一条。
 func (w *Wizard) addCases(ctx context.Context, d *draft.Draft, expect string) error {
-	label := expectLabel[expect]
+	invalid := expect == draft.ExpectInvalid
 	for {
 		n := d.Count(expect) + 1
-		hint := "输入 @文件 或 @文件#起-止 引用代码，也可以直接粘贴一段代码"
-		if w.Suggest != nil {
-			hint += "，输入 " + aiCommand + " 让 AI 生成"
-		}
-		if expect == draft.ExpectInvalid && n == 1 {
-			hint += "。至少需要一条"
-		} else {
-			hint += "。留空回车结束"
-		}
+		hint := w.Locale.T("wizard.case.hint", i18n.Data{
+			"AI": w.Suggest != nil, "Command": aiCommand, "Required": invalid && n == 1,
+		})
 		var c draft.Case
 		v, err := w.Ask.Text(ask.Text{
-			Title:      fmt.Sprintf("第 %d 条%s用例", n, label),
+			Title:      w.Locale.T("wizard.case.title", i18n.Data{"Number": n, "Invalid": invalid}),
 			Hint:       hint,
 			Multiline:  true,
 			Complete:   ask.CompleteFiles,
@@ -45,13 +38,13 @@ func (w *Wizard) addCases(ctx context.Context, d *draft.Draft, expect string) er
 			Validate: func(v string) error {
 				switch strings.TrimSpace(v) {
 				case "":
-					if expect == draft.ExpectInvalid && d.Count(expect) == 0 {
-						return errors.New("至少需要一条违规用例")
+					if invalid && d.Count(expect) == 0 {
+						return i18n.NewError("wizard.case.required")
 					}
 					return nil
 				case aiCommand:
 					if w.Suggest == nil {
-						return errors.New("当前没有配置 AI 生成用例")
+						return i18n.NewError("wizard.case.no_ai")
 					}
 					return nil
 				}
@@ -112,31 +105,32 @@ func (w *Wizard) parseCase(v, expect string) (draft.Case, error) {
 			return draft.Case{}, err
 		}
 		if _, err := w.language.Normalize(code); err != nil {
-			return draft.Case{}, fmt.Errorf("所选行不是完整的代码片段，请调整行号：%v", err)
+			return draft.Case{}, i18n.Wrap(err, "wizard.case.incomplete")
 		}
 		return draft.Case{Expect: expect, Source: ref.String(), Code: code}, nil
 	}
 	if _, err := w.language.Normalize(v); err != nil {
-		return draft.Case{}, fmt.Errorf("代码无法解析：%v", err)
+		return draft.Case{}, i18n.Wrap(err, "wizard.case.parse")
 	}
 	code := strings.Trim(strings.ReplaceAll(v, "\r\n", "\n"), "\n") + "\n"
 	return draft.Case{Expect: expect, Source: draft.SourcePaste, Code: code}, nil
 }
 
-func sourceLabel(source string) string {
+func (w *Wizard) sourceLabel(source string) string {
 	switch source {
 	case draft.SourcePaste:
-		return "粘贴"
+		return w.Locale.T("wizard.case.pasted")
 	case draft.SourceAI:
-		return "AI 生成"
+		return w.Locale.T("wizard.case.generated")
 	}
 	return source
 }
 
 func (w *Wizard) printCase(c draft.Case, n int) {
-	source := sourceLabel(c.Source)
 	lines := strings.Split(strings.TrimRight(c.Code, "\n"), "\n")
-	w.printf("已添加%s用例 #%d：%s，%d 行\n", expectLabel[c.Expect], n, source, len(lines))
+	w.line("wizard.case.added", i18n.Data{
+		"Invalid": c.Expect == draft.ExpectInvalid, "Number": n, "Source": w.sourceLabel(c.Source), "Count": len(lines),
+	})
 	for i, l := range lines {
 		if i == previewLines {
 			w.printf("    …\n")
@@ -156,22 +150,24 @@ func (w *Wizard) removeCase(d *draft.Draft) error {
 		}
 		source := c.Source
 		if source == draft.SourcePaste || source == draft.SourceAI {
-			source = sourceLabel(source) + " " + firstLine(c.Code, 40)
+			source = w.sourceLabel(source) + " " + firstLine(c.Code, 40)
 		}
 		choices = append(choices, ask.Choice{
-			Key:   fmt.Sprint(i),
-			Label: fmt.Sprintf("%s #%d：%s", expectLabel[c.Expect], counts[c.Expect], source),
+			Key: fmt.Sprint(i),
+			Label: w.Locale.T("wizard.case.option", i18n.Data{
+				"Invalid": c.Expect == draft.ExpectInvalid, "Number": counts[c.Expect], "Source": source,
+			}),
 		})
 	}
-	choices = append(choices, ask.Choice{Key: "cancel", Label: "不删除"})
-	key, err := w.Ask.Choose("删除哪一条用例？", choices)
+	choices = append(choices, w.choice("cancel", "wizard.case.keep_all"))
+	key, err := w.Ask.Choose(w.Locale.T("wizard.case.remove"), choices)
 	if err != nil || key == "cancel" {
 		return err
 	}
 	var i int
 	if _, err := fmt.Sscan(key, &i); err != nil || i < 0 || i >= len(d.Cases) ||
 		(d.Revision != nil && i < d.Revision.LockedCases) {
-		return fmt.Errorf("无效的选择 %q", key)
+		return i18n.NewError("wizard.case.invalid_choice", i18n.Data{"Key": strconv.Quote(key)})
 	}
 	d.Cases = append(d.Cases[:i], d.Cases[i+1:]...)
 	return w.changed(d)

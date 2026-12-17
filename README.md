@@ -6,6 +6,22 @@
 
 支持 Go、Java 和 Kotlin。每条规则针对一种语言，默认 Go。
 
+**Interface language:** English is the default. Use `--locale zh-CN` for Simplified Chinese. `--lang` selects the programming language, not the interface language.
+
+## 界面语言
+
+默认界面由中文改为英语（`en`），不跟随操作系统。要一直使用简体中文，请在数据目录的 `config.yaml` 中添加 `locale: zh-CN`。只切换一次可以使用全局参数：
+
+```powershell
+vicruleforge --locale zh-CN --help
+vicruleforge new no-db-in-loop --lang java --locale en
+vicruleforge draft list --locale zh-CN
+```
+
+语言按以下顺序取第一个非空值：`--locale`、环境变量 `VICRULEFORGE_LOCALE`、当前目录 `.vicruleforge.yaml` 的 `locale`、数据目录 `config.yaml` 的 `locale`、英语。`en-US` 匹配 `en`，`zh` 匹配 `zh-CN`。不支持的语言会在标准错误中提示并回退到英语，缺少的译文也回退到英语。
+
+`--locale` 控制帮助、向导、进度、工具诊断及新请求的 AI 解释。`--lang` 仍选择 Go、Java 或 Kotlin。生成的 `rule.yml` 中的 `message` 跟随规范语言：即使使用英文界面，中文规范仍要求模型生成中文违规提示。切换界面不会翻译或改写已有规则包、草稿、代码或日志。
+
 ## 它做什么
 
 `vicruleforge new <规则名>` 在终端里一步步引导你写出规范和正反例，然后跑一条固定的流水线：
@@ -14,7 +30,7 @@
 2. **分诊**：模型判断这条规范能不能用 AST 规则表达。需要类型、数据流或跨文件信息的规范会被拒绝，而不是硬凑一条高误报的规则。
 3. **生成**：对着真实的语法树写规则主体，并补充正反例。
 4. **校验**：每条用例单独扫描，判定漏报（该命中没命中）和误报（不该命中却命中）。
-5. **修复**：校验失败时把具体报错回传给模型改规则，用例冻结，模型不能通过改用例来让测试通过。最多修复 `--max-repair` 轮。
+5. **修复**：把失败用例、语法树和最近三次历史校验摘要反馈给模型。用例在修复期间冻结。若新规则被拒绝，下一次请求会同时保留拒绝原因和最近一次实际扫描的失败用例。
 
 验证通过后保存一个独立规则包：`rule.yml` 是规则，`test.yml` 保存正反例，`spec.md` 保留原始规范。复制整个目录即可在另一台机器上继续迭代，不需要带上草稿和日志。
 
@@ -85,6 +101,10 @@ vicruleforge delete no-db-in-loop
 2. 选择「验证并改进当前规则」，先用现有规则验证全部新旧用例。有失败才让模型增量修复；已有用例受保护，不会被模型删除。只补充文字、没有失败用例时不会触发规则重写。
 3. 通过后可查看三个文件的差异、继续修改或保存。保存前中断可用同一 `refine` 命令恢复；若源包发生变化，则停止覆盖。每个规则名同时只保留一份草稿。
 
+`new` 和 `refine` 默认最多自动修复 3 轮漏报或误报。规则因 YAML、字段或 ast-grep 校验问题被拒绝时，整次运行另有最多 2 轮规则纠错。`--max-repair 0` 同时禁用两种修复。网络错误不会触发规则纠错。
+
+达到相应上限后，交互向导会询问是否补充修复提示。输入提示后用当前候选规则和同一组用例再试 1 轮，留空则返回失败菜单。例如：「检查声明和引用是否绑定到同一个变量，注意方法体和声明之间还有一层 block」。提示会发给模型并写入运行日志，不追加到 `spec.md`。非交互运行不询问。
+
 非交互示例（`--yes` 表示确认验证通过后更新指定包）：
 
 ```powershell
@@ -130,7 +150,7 @@ vicruleforge new no-println --lang kotlin --spec "禁止调用 println" `
 | `--good` | 合规示例文件，可多次指定 | 无，向导里询问 |
 | `--yes` | 不进入向导，没有 `--bad` 也直接生成 | 否 |
 | `--severity` | `error` / `warning` / `info` / `hint` | 模型给出 |
-| `--max-repair` | 修复阶段的最大轮数 | 3 |
+| `--max-repair` | 漏报和误报自动修复轮数上限；0 禁用修复 | 3 |
 | `--model` | 模型名，优先于环境变量 | 环境变量 `VICRULEFORGE_MODEL` |
 
 没有违规示例时规则只能靠模型生成的用例验证，可信度会下降；没有合规示例时无法检查会不会误报你关心的写法。
@@ -160,7 +180,7 @@ vicruleforge new no-println --lang kotlin --spec "禁止调用 println" `
 
 ### 配置
 
-配置按优先级读取，前面的覆盖后面的：
+模型配置按优先级读取，前面的覆盖后面的：
 
 1. 命令行参数 `--model`。
 2. 环境变量 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`VICRULEFORGE_MODEL`。
@@ -228,6 +248,12 @@ ast-grep scan -r bundles/no-defer-in-loop/rule.yml ./你的代码目录
 - 编译 `CLAUDE.md` 等规范文档、从 commit diff 生成规则
 
 ## 开发
+
+### 新增界面语言
+
+复制 `internal/i18n/locales/en.yaml` 到同目录，文件名使用规范的 BCP 47 标签（例如 `ja.yaml`）。保留消息键和 `{{.Name}}` 等具名参数，翻译完整句子。数量参数用 `{{.Count}}`，按目标语言提供复数形式并保留 `other`。运行 `go test ./internal/i18n` 检查消息键、参数和模板，再重新编译。程序从内嵌文件自动发现语言，无需改命令或另行分发语言包。
+
+### 运行测试
 
 ```powershell
 go test ./...

@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
 	"github.com/victorljii/vicruleforge/internal/pipeline"
 	"github.com/victorljii/vicruleforge/internal/rule"
@@ -18,7 +20,7 @@ import (
 )
 
 // ErrAborted 表示用户中途退出，草稿已经保存。
-var ErrAborted = errors.New("已中止，草稿已保存")
+var ErrAborted = i18n.NewError("wizard.aborted")
 
 // Seed 是命令行上已经给出的信息，只用于新建的草稿。
 type Seed struct {
@@ -39,6 +41,8 @@ type Generator func(ctx context.Context, l lang.Language, d draft.Draft) (*draft
 
 // Wizard 按步骤收集规范与用例，生成规则并写入用户选择的目录。
 type Wizard struct {
+	// Locale 也供 Run/Refine 副本之外的 AskRepairHint 使用。
+	Locale    i18n.Locale
 	Ask       ask.Prompter
 	Store     draft.Store
 	Languages *lang.Registry
@@ -62,8 +66,18 @@ const (
 	stateSave
 )
 
+// 使用调用方指定的语言；未指定时继承上下文。生成和建议回调沿用同一语言。
+func (w *Wizard) withLocale(ctx context.Context) context.Context {
+	if w.Locale == (i18n.Locale{}) {
+		w.Locale = i18n.From(ctx)
+		return ctx
+	}
+	return i18n.With(ctx, w.Locale)
+}
+
 // Run 打开或新建名为 id 的草稿，补齐缺失步骤后生成并保存。
 func (w Wizard) Run(ctx context.Context, id string, seed Seed) error {
+	ctx = w.withLocale(ctx)
 	d, err := w.open(id, seed)
 	if err == nil {
 		w.language, err = w.Languages.Get(d.Language)
@@ -79,10 +93,11 @@ func (w *Wizard) finish(err error, d *draft.Draft) error {
 		err = ErrAborted
 	}
 	if err != nil && d != nil && w.Store.Exists(d.ID) {
+		w.printf("\n")
 		if d.Revision != nil && d.Revision.Dir != "" {
-			w.printf("\n草稿已保存，下次运行 vicruleforge refine \"%s\" 继续。\n", d.Revision.Dir)
+			w.line("wizard.resume_refine", i18n.Data{"Dir": d.Revision.Dir})
 		} else {
-			w.printf("\n草稿已保存，下次运行 vicruleforge new %s 继续。\n", d.ID)
+			w.line("wizard.resume_new", i18n.Data{"ID": d.ID})
 		}
 	}
 	return err
@@ -99,30 +114,30 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 		if qerr != nil {
 			return nil, qerr
 		}
-		w.printf("草稿文件已损坏，已改名为 %s，重新开始。\n", bak)
+		w.line("wizard.draft.corrupt", i18n.Data{"Backup": bak})
 		return w.create(id, seed)
 	case err != nil:
 		return nil, err
 	}
 	if d.Revision != nil && d.Revision.Dir != "" {
-		return nil, fmt.Errorf("已有迭代草稿，请运行 vicruleforge refine \"%s\" 继续", d.Revision.Dir)
+		return nil, i18n.NewError("wizard.draft.refine_exists", i18n.Data{"Dir": d.Revision.Dir})
 	}
 	if d.Language == "" {
 		d.Language = lang.DefaultID
 	}
-	w.printf("已有草稿 %s，更新于 %s：\n", id, d.UpdatedAt.Format("2006-01-02 15:04"))
+	w.line("wizard.draft.existing", i18n.Data{"ID": id, "Time": d.UpdatedAt.Format("2006-01-02 15:04")})
 	w.printSummary(d)
 	choices := []ask.Choice{
-		{Key: "continue", Label: "继续这份草稿"},
-		{Key: "rename", Label: "换个名字新建"},
-		{Key: "overwrite", Label: "覆盖已有草稿，重新开始"},
+		w.choice("continue", "wizard.draft.continue"),
+		w.choice("rename", "wizard.draft.rename"),
+		w.choice("overwrite", "wizard.draft.overwrite"),
 	}
 	if seed.Language != "" && seed.Language != d.Language {
-		w.printf("草稿语言 %s 与 --lang %s 不一致。可换名新建或覆盖；如需继续原稿，请省略 --lang。\n", d.Language, seed.Language)
-		choices[0] = ask.Choice{Key: "cancel", Label: "退出（保留原草稿）"}
+		w.line("wizard.draft.conflict", i18n.Data{"Language": d.Language, "Requested": seed.Language})
+		choices[0] = w.choice("cancel", "wizard.draft.cancel")
 	}
 	for {
-		key, err := w.Ask.Choose("怎么处理这份草稿？", choices)
+		key, err := w.Ask.Choose(w.Locale.T("wizard.draft.choose"), choices)
 		if err != nil {
 			return nil, err
 		}
@@ -131,7 +146,7 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 			return d, ErrAborted
 		case "continue":
 			if !seed.empty() {
-				w.printf("继续已有草稿，命令行给的 --spec、--bad、--good 已忽略。\n")
+				w.line("wizard.draft.ignored")
 			}
 			return d, nil
 		case "rename":
@@ -151,14 +166,15 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 
 func (w *Wizard) confirmOverwrite(d *draft.Draft) (bool, error) {
 	if d.Spec == "" {
-		w.printf("提交新规范后才会覆盖原稿，之前按 Ctrl+C 可保留原稿。\n")
+		w.line("wizard.draft.on_submit")
 	} else {
-		w.printf("已指定 --spec，确认后会立即覆盖原稿。\n")
+		w.line("wizard.draft.immediate")
 	}
-	w.printf("覆盖会清空旧规范、用例和生成结果。\n")
-	key, err := w.Ask.Choose(fmt.Sprintf("确认覆盖草稿 %s（目标语言：%s）？", d.ID, d.Language), []ask.Choice{
-		{Key: "cancel", Label: "取消，返回上一步"},
-		{Key: "overwrite", Label: "确认覆盖"},
+	w.line("wizard.draft.clear")
+	title := w.Locale.T("wizard.draft.confirm", i18n.Data{"ID": d.ID, "Language": d.Language})
+	key, err := w.Ask.Choose(title, []ask.Choice{
+		w.choice("cancel", "wizard.draft.back"),
+		w.choice("overwrite", "wizard.confirm_overwrite"),
 	})
 	return key == "overwrite", err
 }
@@ -175,7 +191,7 @@ func (w *Wizard) overwrite(d *draft.Draft) (*draft.Draft, error) {
 		err = w.Store.Save(d)
 	}
 	if err != nil {
-		w.printf("未覆盖，已保留原草稿 %s。\n", d.ID)
+		w.line("wizard.draft.preserved", i18n.Data{"ID": d.ID})
 		return nil, err
 	}
 	return d, nil
@@ -183,15 +199,15 @@ func (w *Wizard) overwrite(d *draft.Draft) (*draft.Draft, error) {
 
 func (w *Wizard) createWithNewName(seed Seed) (*draft.Draft, error) {
 	newID, err := w.Ask.Text(ask.Text{
-		Title: "新的规则名",
-		Hint:  "只能包含小写字母、数字和连字符",
+		Title: w.Locale.T("wizard.name.title"),
+		Hint:  w.Locale.T("wizard.name.hint"),
 		Validate: func(v string) error {
 			v = strings.TrimSpace(v)
 			if !rule.ValidID(v) {
-				return fmt.Errorf("规则名 %q 只能包含小写字母、数字和连字符，且以字母或数字开头", v)
+				return i18n.NewError("wizard.name.invalid", i18n.Data{"Name": strconv.Quote(v)})
 			}
 			if w.Store.Exists(v) {
-				return fmt.Errorf("草稿 %s 也已存在，换一个名字", v)
+				return i18n.NewError("wizard.name.taken", i18n.Data{"Name": v})
 			}
 			return nil
 		},
@@ -233,7 +249,7 @@ func (w *Wizard) fill(ctx context.Context, d *draft.Draft) error {
 	}
 	if !d.CasesConfirmed {
 		if d.Count(draft.ExpectValid) == 0 {
-			w.printf("合规用例用来检查规则会不会误报你关心的写法，可以不给。\n")
+			w.line("wizard.case.optional")
 		}
 		if err := w.addCases(ctx, d, draft.ExpectValid); err != nil {
 			return err
@@ -268,13 +284,13 @@ func (w *Wizard) fill(ctx context.Context, d *draft.Draft) error {
 
 func (w *Wizard) askSpec(d *draft.Draft) error {
 	v, err := w.Ask.Text(ask.Text{
-		Title:     "这条规则要检查什么？",
-		Hint:      "目标语言：" + d.Language + "。用一两句话描述约定。回车提交，Alt+Enter 换行",
+		Title:     w.Locale.T("wizard.spec.title"),
+		Hint:      w.Locale.T("wizard.spec.hint", i18n.Data{"Language": d.Language}),
 		Default:   d.Spec,
 		Multiline: true,
 		Validate: func(v string) error {
 			if strings.TrimSpace(v) == "" {
-				return errors.New("规范不能为空")
+				return i18n.NewError("wizard.spec.empty")
 			}
 			return nil
 		},
@@ -296,39 +312,39 @@ func (w *Wizard) review(ctx context.Context, d *draft.Draft) (state, error) {
 	w.printf("\n")
 	w.printSummary(d)
 	choices := []ask.Choice{
-		{Key: "generate", Label: "生成规则"},
-		{Key: "spec", Label: "修改规范"},
-		{Key: "bad", Label: "添加违规用例"},
-		{Key: "good", Label: "添加合规用例"},
+		w.choice("generate", "wizard.review.generate"),
+		w.choice("spec", "wizard.review.spec"),
+		w.choice("bad", "wizard.review.bad"),
+		w.choice("good", "wizard.review.good"),
 	}
 	locked := 0
 	if d.Revision != nil {
 		locked = d.Revision.LockedCases
 		choices = []ask.Choice{
-			{Key: "bad", Label: "反馈漏报（添加违规用例）"},
-			{Key: "good", Label: "反馈误报（添加合规用例）"},
-			{Key: "spec", Label: "补充规范"},
-			{Key: "generate", Label: "验证并改进当前规则"},
+			w.choice("bad", "wizard.review.missed"),
+			w.choice("good", "wizard.review.false_positive"),
+			w.choice("spec", "wizard.review.append"),
+			w.choice("generate", "wizard.review.improve"),
 		}
 	}
 	if w.Suggest != nil {
 		choices = append(choices,
-			ask.Choice{Key: "ai_bad", Label: "让 AI 生成违规用例"},
-			ask.Choice{Key: "ai_good", Label: "让 AI 生成合规用例"},
+			w.choice("ai_bad", "wizard.review.ai_bad"),
+			w.choice("ai_good", "wizard.review.ai_good"),
 		)
 	}
 	if len(d.Cases) > locked {
-		choices = append(choices, ask.Choice{Key: "remove", Label: "删除用例"})
+		choices = append(choices, w.choice("remove", "wizard.review.remove"))
 	}
-	choices = append(choices, ask.Choice{Key: "quit", Label: "退出（保留草稿）"})
-	key, err := w.Ask.Choose("下一步做什么？", choices)
+	choices = append(choices, w.choice("quit", "wizard.quit"))
+	key, err := w.Ask.Choose(w.Locale.T("wizard.review.next"), choices)
 	if err != nil {
 		return 0, err
 	}
 	switch key {
 	case "generate":
 		if d.Count(draft.ExpectInvalid) == 0 {
-			w.printf("至少需要一条违规用例才能生成。\n")
+			w.line("wizard.review.required")
 			return stateReview, w.addCases(ctx, d, draft.ExpectInvalid)
 		}
 		return stateGenerate, nil
@@ -352,6 +368,15 @@ func (w *Wizard) review(ctx context.Context, d *draft.Draft) (state, error) {
 	}
 }
 
+// AskRepairHint 只在本轮流水线仍可使用原有用例和候选规则时调用。
+func (w *Wizard) AskRepairHint() (string, error) {
+	return w.Ask.Text(ask.Text{
+		Title:     w.Locale.T("wizard.repair.title"),
+		Hint:      w.Locale.T("wizard.repair.hint"),
+		Multiline: true,
+	})
+}
+
 func (w *Wizard) generate(ctx context.Context, d *draft.Draft) (state, error) {
 	res, err := w.Generate(ctx, w.language, *d)
 	if err == nil {
@@ -365,25 +390,26 @@ func (w *Wizard) generate(ctx context.Context, d *draft.Draft) (state, error) {
 		w.showResult(d)
 		return stateResult, nil
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(err, ask.ErrCanceled) {
 		return 0, ask.ErrCanceled
 	}
 	var unexpressible *stages.UnexpressibleError
 	var exhausted *pipeline.RepairExhaustedError
 	var choices []ask.Choice
+	w.printf("\n")
 	switch {
 	case errors.As(err, &unexpressible):
-		w.printf("\n分诊认为这条规范不能写成 AST 规则：%s\n", unexpressible.Reason)
-		choices = []ask.Choice{{Key: "spec", Label: "修改规范"}}
+		w.line("wizard.generate.unexpressible", i18n.Data{"Reason": unexpressible.Reason})
+		choices = []ask.Choice{w.choice("spec", "wizard.review.spec")}
 	case errors.As(err, &exhausted):
-		w.printf("\n%v\n", err)
-		choices = []ask.Choice{{Key: "review", Label: "返回修改"}, {Key: "generate", Label: "重新生成"}}
+		w.printf("%s\n", w.Locale.Error(err))
+		choices = []ask.Choice{w.choice("review", "wizard.back_to_review"), w.choice("generate", "wizard.generate.again")}
 	default:
-		w.printf("\n生成失败：%v\n", err)
-		choices = []ask.Choice{{Key: "generate", Label: "重试"}, {Key: "review", Label: "返回修改"}}
+		w.line("wizard.generate.failed", i18n.Data{"Err": w.Locale.Error(err)})
+		choices = []ask.Choice{w.choice("generate", "wizard.generate.retry"), w.choice("review", "wizard.back_to_review")}
 	}
-	choices = append(choices, ask.Choice{Key: "quit", Label: "退出（保留草稿）"})
-	key, cerr := w.Ask.Choose("怎么处理？", choices)
+	choices = append(choices, w.choice("quit", "wizard.quit"))
+	key, cerr := w.Ask.Choose(w.Locale.T("wizard.generate.choose"), choices)
 	if cerr != nil {
 		return 0, cerr
 	}
@@ -401,16 +427,16 @@ func (w *Wizard) generate(ctx context.Context, d *draft.Draft) (state, error) {
 
 func (w *Wizard) resultMenu(d *draft.Draft) (state, error) {
 	choices := []ask.Choice{
-		{Key: "save", Label: "保存规则包（rule.yml、test.yml、spec.md）"},
-		{Key: "review", Label: "返回修改"},
+		w.choice("save", "wizard.result.save"),
+		w.choice("review", "wizard.back_to_review"),
 	}
 	if d.Revision == nil {
-		choices = append(choices, ask.Choice{Key: "refine", Label: "基于当前规则继续改进"})
+		choices = append(choices, w.choice("refine", "wizard.result.refine"))
 	} else if d.Revision.Dir != "" {
-		choices = append(choices, ask.Choice{Key: "diff", Label: "查看与原规则包的差异"})
+		choices = append(choices, w.choice("diff", "wizard.result.diff"))
 	}
-	choices = append(choices, ask.Choice{Key: "quit", Label: "退出（保留草稿）"})
-	key, err := w.Ask.Choose("规则已通过测试，下一步？", choices)
+	choices = append(choices, w.choice("quit", "wizard.quit"))
+	key, err := w.Ask.Choose(w.Locale.T("wizard.result.next"), choices)
 	if err != nil {
 		return 0, err
 	}
@@ -429,12 +455,14 @@ func (w *Wizard) resultMenu(d *draft.Draft) (state, error) {
 }
 
 func (w *Wizard) printSummary(d *draft.Draft) {
-	spec := "（未填写）"
+	spec := w.Locale.T("wizard.summary.missing")
 	if s := strings.TrimSpace(d.Spec); s != "" {
 		spec = firstLine(s, 60)
 	}
-	w.printf("  规则名：%s\n  目标语言：%s\n  规范：%s\n  用例：违规 %d 条，合规 %d 条\n",
-		d.ID, d.Language, spec, d.Count(draft.ExpectInvalid), d.Count(draft.ExpectValid))
+	w.line("wizard.summary", i18n.Data{
+		"ID": d.ID, "Language": d.Language, "Spec": spec,
+		"Invalid": d.Count(draft.ExpectInvalid), "Valid": d.Count(draft.ExpectValid),
+	})
 }
 
 func (w *Wizard) showResult(d *draft.Draft) {
@@ -443,6 +471,14 @@ func (w *Wizard) showResult(d *draft.Draft) {
 
 func (w *Wizard) printf(format string, args ...any) {
 	fmt.Fprintf(w.Out, format, args...)
+}
+
+func (w *Wizard) line(id string, data ...i18n.Data) {
+	fmt.Fprintln(w.Out, w.Locale.T(id, data...))
+}
+
+func (w *Wizard) choice(key, id string) ask.Choice {
+	return ask.Choice{Key: key, Label: w.Locale.T(id)}
 }
 
 func firstLine(s string, limit int) string {

@@ -1,10 +1,10 @@
 // Package ask 定义向导向用户提问的接口，终端实现在 internal/tui。
 package ask
 
-import "errors"
+import "github.com/victorljii/vicruleforge/internal/i18n"
 
 // ErrCanceled 表示用户按了 Ctrl+C。
-var ErrCanceled = errors.New("已取消")
+var ErrCanceled = i18n.NewError("ui.canceled")
 
 type Complete int
 

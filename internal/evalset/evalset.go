@@ -2,11 +2,12 @@
 package evalset
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 type Case struct {
@@ -32,7 +33,7 @@ func Load(dir string) ([]Case, error) {
 		}
 		c, err := loadCase(filepath.Join(dir, e.Name()))
 		if err != nil {
-			return nil, fmt.Errorf("读取用例 %s 失败：%w", e.Name(), err)
+			return nil, i18n.Wrap(err, "evalset.read_case", i18n.Data{"Name": e.Name()})
 		}
 		cases = append(cases, c)
 	}
@@ -64,7 +65,7 @@ func loadCase(dir string) (Case, error) {
 		}
 	}
 	if c.Spec == "" || len(c.Bad) == 0 {
-		return c, fmt.Errorf("缺少 spec.md 或 bad*.go")
+		return c, i18n.NewError("evalset.missing_files")
 	}
 	return c, nil
 }

@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep"
@@ -13,6 +16,25 @@ import (
 	"github.com/victorljii/vicruleforge/internal/bundle"
 	"github.com/victorljii/vicruleforge/internal/home"
 )
+
+func TestRefineLocaleDiagnostics(t *testing.T) {
+	tempDrafts(t)
+	for _, tt := range []struct {
+		args, want string
+	}{
+		{"new x --max-repair -1 --locale en", "--max-repair must be non-negative"},
+		{"new x --yes --locale en", "--yes requires --spec"},
+		{"refine example --yes --locale en", "Specify what to change"},
+		{"refine example --yes --locale zh-CN", "指定改进内容"},
+		{"refine example --yes --spec x --locale en", "Failed to read rule bundle"},
+		{"refine example --yes --spec x --locale zh-CN", "读取规则包"},
+	} {
+		var out, stderr bytes.Buffer
+		if code := run(strings.Fields(tt.args), &out, &stderr); code != exitError || out.Len() != 0 || !strings.Contains(stderr.String(), tt.want) {
+			t.Errorf("%s：退出码 %d，缺少 %q：%s %s", tt.args, code, tt.want, &out, &stderr)
+		}
+	}
+}
 
 func TestRefineByIDAndPath(t *testing.T) {
 	data := t.TempDir()
@@ -42,11 +64,11 @@ func TestRefineByIDAndPath(t *testing.T) {
 	before := load(dir)
 	externalBefore := load(external)
 	var out, errb bytes.Buffer
-	args := []string{"refine", "example", "--bad", bad, "--spec", "还要禁止 y", "--yes"}
+	args := []string{"refine", "example", "--bad", bad, "--spec", "还要禁止 y", "--yes", "--locale=en"}
 	if code := run(append(args, "--max-repair", "0"), &out, &errb); code != exitRepairExhausted || load(dir) != before {
 		t.Fatalf("本地验证不通过不应覆盖原包：%d %s", code, &errb)
 	}
-	if code := run(args, &out, &errb); code != 0 {
+	if code := run(args, &out, &errb); code != 0 || !strings.Contains(errb.String(), "Updated rule bundle:") {
 		t.Fatalf("迭代失败：%d %s", code, &errb)
 	}
 	got := load(dir)
@@ -119,7 +141,7 @@ valid:
         }
     }
 }`
-	const repaired = "rule:\n  any:\n    - " + oldMatch + `    - all:
+	const shallow = "rule:\n  any:\n    - " + oldMatch + `    - all:
         - kind: identifier
         - pattern: $VAR
         - inside: {kind: argument_list}
@@ -128,8 +150,10 @@ valid:
               - kind: for_statement
               - kind: enhanced_for_statement
             stopBy: end
-            follows:
-              stopBy: end
+        - inside:
+            kind: method_declaration
+            stopBy: end
+            has:
               pattern: $TYPE $VAR = $INIT;
 constraints:
   TYPE:
@@ -144,18 +168,41 @@ constraints:
 	if err := os.WriteFile(file, []byte(missed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reply, err := json.Marshal(map[string]string{"rule_body_yaml": repaired, "rationale": "关联局部变量声明和实参"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := modelWithReplies(t, map[string]string{"repair": string(reply)})
+	// 重放：内层 has 只查直接子节点 → 重复键 → 仍漏报 → 扩大内层查找范围。
+	duplicate := strings.Replace(shallow, "has:\n", "has: {kind: block}\n            has:\n", 1)
+	repaired := strings.Replace(shallow, "has:\n", "has:\n              stopBy: end\n", 1)
+	replies := []string{shallow, duplicate, shallow, repaired}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := int(calls.Add(1)) - 1
+		var req struct{ Messages []struct{ Content string } }
+		if i >= len(replies) || json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 2 {
+			t.Errorf("意外的修复请求 %d", i+1)
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		prompt := req.Messages[1].Content
+		for _, want := range []string{"user-invalid-5", "use(auditDao)", "local_variable_declaration", "Syntax tree:", "nested `has`"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("第 %d 次请求缺少 %q", i+1, want)
+			}
+		}
+		if i == 2 && !strings.Contains(prompt, "last tested") {
+			t.Error("重复键纠错时应明确保留前一轮漏报")
+		}
+		reply, _ := json.Marshal(map[string]string{"rule_body_yaml": replies[i], "rationale": "关联局部变量声明和实参"})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]string{"content": string(reply)}}},
+		})
+	}))
 	defer srv.Close()
 	t.Setenv("OPENAI_BASE_URL", srv.URL)
 	t.Setenv("OPENAI_API_KEY", "test")
 	t.Setenv("VICRULEFORGE_MODEL", "fake")
 	var out, stderr bytes.Buffer
-	code := run([]string{"refine", id, "--bad", file, "--yes"}, &out, &stderr)
-	if code != 0 || !strings.Contains(stderr.String(), "漏报 1 条，误报 0 条") || !strings.Contains(stderr.String(), "9 条用例全部符合预期") {
+	code := run([]string{"refine", id, "--bad", file, "--yes", "--locale", "zh-CN"}, &out, &stderr)
+	if code != 0 || int(calls.Load()) != len(replies) || strings.Count(stderr.String(), "漏报 1 条，误报 0 条") != 3 ||
+		!strings.Contains(stderr.String(), "规则纠错 1/2") || !strings.Contains(stderr.String(), "9 条用例全部符合预期") {
 		t.Fatalf("迭代结果 %d：%s", code, &stderr)
 	}
 	b, err := bundle.Load(dir)

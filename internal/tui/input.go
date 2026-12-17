@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -9,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // Windows 控制台不支持括号粘贴，粘贴的内容以逐个按键到达，其中的换行就是回车。
@@ -28,10 +28,11 @@ var newlineToSpace = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 type submitMsg struct{ seq int }
 
 type inputModel struct {
-	spec ask.Text
-	base string
-	ta   textarea.Model
-	now  func() time.Time
+	locale i18n.Locale
+	spec   ask.Text
+	base   string
+	ta     textarea.Model
+	now    func() time.Time
 
 	cands     []Candidate
 	sel       int
@@ -47,7 +48,7 @@ type inputModel struct {
 	value    string
 }
 
-func newInput(spec ask.Text, base string) inputModel {
+func (t Terminal) newInput(spec ask.Text) inputModel {
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
 	ta.Prompt = "┃ "
@@ -58,7 +59,7 @@ func newInput(spec ask.Text, base string) inputModel {
 	ta.SetWidth(80)
 	ta.Focus()
 	ta.SetValue(spec.Default)
-	m := inputModel{spec: spec, base: base, ta: ta, now: time.Now}
+	m := inputModel{locale: t.Locale, spec: spec, base: t.Base, ta: ta, now: time.Now}
 	m.resize()
 	return m
 }
@@ -203,7 +204,7 @@ func (m inputModel) submit() (tea.Model, tea.Cmd) {
 	v := m.ta.Value()
 	if m.spec.Validate != nil {
 		if err := m.spec.Validate(v); err != nil {
-			m.errMsg = err.Error()
+			m.errMsg = m.locale.Error(err)
 			return m, nil
 		}
 	}
@@ -216,9 +217,9 @@ func (m inputModel) View() string {
 	title := titleStyle.Render("? " + m.spec.Title)
 	switch {
 	case m.done:
-		return title + " " + answerStyle.Render(summarize(m.value)) + "\n"
+		return title + " " + answerStyle.Render(summarize(m.locale, m.value)) + "\n"
 	case m.canceled:
-		return title + " " + hintStyle.Render("（已取消）") + "\n"
+		return title + " " + hintStyle.Render(m.locale.T("ui.canceled_marker")) + "\n"
 	}
 	var b strings.Builder
 	b.WriteString(title + "\n")
@@ -237,7 +238,8 @@ func (m inputModel) View() string {
 			}
 		}
 		if len(m.cands) > visibleCandidates {
-			b.WriteString(hintStyle.Render(fmt.Sprintf("    共 %d 项，上下键选择，Tab 确认", len(m.cands))) + "\n")
+			hint := m.locale.T("ui.completion_hint", i18n.Data{"Count": len(m.cands)})
+			b.WriteString(hintStyle.Render("    "+hint) + "\n")
 		}
 	}
 	if m.errMsg != "" {
@@ -247,10 +249,10 @@ func (m inputModel) View() string {
 }
 
 // summarize 把提交的内容压成一行，留在终端历史里。
-func summarize(v string) string {
+func summarize(locale i18n.Locale, v string) string {
 	v = strings.TrimRight(v, "\n")
 	if strings.TrimSpace(v) == "" {
-		return "（空）"
+		return locale.T("ui.empty")
 	}
 	lines := strings.Split(v, "\n")
 	first := []rune(strings.TrimSpace(lines[0]))
@@ -259,7 +261,7 @@ func summarize(v string) string {
 		s = string(first[:60]) + "…"
 	}
 	if len(lines) > 1 {
-		s += fmt.Sprintf(" …（共 %d 行）", len(lines))
+		return locale.T("ui.multiline", i18n.Data{"First": s, "Count": len(lines)})
 	}
 	return s
 }

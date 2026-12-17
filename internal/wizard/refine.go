@@ -3,17 +3,18 @@ package wizard
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/bundle"
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // Refine 与 new 共用录入、校验和审阅流程，但永远不会从头生成或接管另一来源的草稿。
 func (w Wizard) Refine(ctx context.Context, dir string) error {
+	ctx = w.withLocale(ctx)
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -44,15 +45,15 @@ func (w Wizard) Refine(ctx context.Context, dir string) error {
 	case err != nil:
 		return err
 	case old.Revision == nil || old.Revision.Dir != dir && !(old.Revision.Primary && d.Revision.Primary):
-		return fmt.Errorf("已有其他来源的同名草稿 %s，请先完成或删除该草稿", d.ID)
+		return i18n.NewError("wizard.refine.conflict", i18n.Data{"ID": d.ID})
 	default:
 		// 整个便携目录搬迁时，允许同一主包随工具移动，仍校验三份文件的内容。
 		old.Revision.Dir = dir
 		if err := old.Revision.CheckSource(); err != nil {
 			return err
 		}
-		key, err := w.Ask.Choose("已有草稿，是否继续迭代 "+d.ID+"？", []ask.Choice{
-			{Key: "continue", Label: "继续迭代"}, {Key: "quit", Label: "退出（保留草稿）"},
+		key, err := w.Ask.Choose(w.Locale.T("wizard.refine.resume", i18n.Data{"ID": d.ID}), []ask.Choice{
+			w.choice("continue", "wizard.refine.continue"), w.choice("quit", "wizard.quit"),
 		})
 		if err != nil || key != "continue" {
 			if err == nil {
@@ -62,14 +63,14 @@ func (w Wizard) Refine(ctx context.Context, dir string) error {
 		}
 		d = old
 	}
-	w.printf("正在迭代：%s\n原有 %d 条用例受保护。先验证已有规则，有漏报或误报时再修复。\n", dir, d.Revision.LockedCases)
+	w.line("wizard.refine.start", i18n.Data{"Dir": dir, "Count": d.Revision.LockedCases})
 	return w.finish(w.fill(ctx, d), d)
 }
 
 func (w *Wizard) appendSpec(d *draft.Draft) error {
 	text, err := w.Ask.Text(ask.Text{
-		Title: "补充规范（保留原文）", Multiline: true,
-		Hint: "若需改变匹配行为，请同时添加能体现新要求的违规或合规用例。",
+		Title: w.Locale.T("wizard.refine.append"), Multiline: true,
+		Hint: w.Locale.T("wizard.refine.hint"),
 	})
 	if err != nil || strings.TrimSpace(text) == "" {
 		return err
@@ -102,7 +103,7 @@ func (w *Wizard) showChanges(d *draft.Draft) error {
 		{"spec.md", old.Spec, d.Spec},
 	} {
 		if f.before == f.after {
-			w.printf("%s：未修改\n", f.name)
+			w.line("wizard.refine.unchanged", i18n.Data{"File": f.name})
 			continue
 		}
 		a, b := strings.Split(f.before, "\n"), strings.Split(f.after, "\n")
@@ -113,7 +114,8 @@ func (w *Wizard) showChanges(d *draft.Draft) error {
 		for len(a) > start && len(b) > start && a[len(a)-1] == b[len(b)-1] {
 			a, b = a[:len(a)-1], b[:len(b)-1]
 		}
-		w.printf("\n%s（从第 %d 行开始替换）\n", f.name, start+1)
+		w.printf("\n")
+		w.line("wizard.refine.diff", i18n.Data{"File": f.name, "Line": start + 1})
 		for _, line := range a[start:] {
 			w.printf("-%s\n", line)
 		}

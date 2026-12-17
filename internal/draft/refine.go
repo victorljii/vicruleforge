@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/bundle"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // ForRefine 只从规则包导入，不依赖之前的运行记录。包含模型补充的历史用例也要保留。
@@ -19,7 +20,7 @@ func ForRefine(dir string, b bundle.Bundle) (*Draft, error) {
 		return nil, err
 	}
 	if tests.ID != m.ID {
-		return nil, fmt.Errorf("规则和测试的 ID 不一致：%s / %s", m.ID, tests.ID)
+		return nil, i18n.NewError("draft.test_id_mismatch", i18n.Data{"RuleID": m.ID, "TestID": tests.ID})
 	}
 	d := &Draft{ID: m.ID, Language: m.Language, Spec: b.Spec, Severity: m.Severity, CasesConfirmed: true}
 	for _, code := range tests.Invalid {
@@ -45,15 +46,15 @@ func fingerprint(b bundle.Bundle) string {
 func (r Revision) CheckSource() error {
 	b, err := bundle.Load(r.Dir)
 	if err != nil {
-		return fmt.Errorf("不能读取原规则包 %s：%w", r.Dir, err)
+		return i18n.Wrap(err, "draft.read_source", i18n.Data{"Dir": r.Dir})
 	}
 	if fingerprint(b) != r.Fingerprint {
-		return fmt.Errorf("原规则包 %s 已变化，停止迭代以保留外部修改；请核对后再处理旧草稿", r.Dir)
+		return i18n.NewError("draft.source_changed", i18n.Data{"Dir": r.Dir})
 	}
 	return nil
 }
 
-// AppendSpec 将非空的补充规范追加到原始规范之后。
+// AppendSpec 将非空的补充规范追加到原始规范之后。标题是规范文件内容，不跟随界面语言。
 func (d *Draft) AppendSpec(text string) {
 	if text = strings.TrimSpace(text); text != "" {
 		d.Spec = strings.TrimRight(d.Spec, "\r\n") + "\n\n## 补充规范\n\n" + text + "\n"

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/astgrep"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/rule"
 )
 
@@ -19,7 +20,11 @@ func Verify(ctx context.Context, d *Deps, s *Session) (*Attempt, error) {
 	yml, err := rule.Assemble(s.Meta, s.RuleBody)
 	var problems rule.Problems
 	if errors.As(err, &problems) {
-		a.Problems = problems
+		a.rejection = problems
+		l := i18n.From(ctx)
+		for _, problem := range problems {
+			a.Problems = append(a.Problems, l.Error(problem))
+		}
 		return s.addAttempt(a), nil
 	}
 	if err != nil {
@@ -46,7 +51,8 @@ func Verify(ctx context.Context, d *Deps, s *Session) (*Attempt, error) {
 	matches, err := d.AstGrep.ScanRule(ctx, rulePath, casesDir)
 	var ruleErr *astgrep.RuleError
 	if errors.As(err, &ruleErr) {
-		a.Problems = []string{ruleErr.Error()}
+		a.rejection = ruleErr
+		a.Problems = []string{i18n.From(ctx).Error(ruleErr)}
 		return s.addAttempt(a), nil
 	}
 	if err != nil {

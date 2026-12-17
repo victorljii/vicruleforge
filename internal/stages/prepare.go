@@ -1,8 +1,9 @@
 package stages
 
 import (
-	"fmt"
 	"strings"
+
+	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
 // Prepare 补全并检查用户示例，加入用例集。
@@ -23,17 +24,17 @@ func PrepareFrozen(d *Deps, s *Session, bad, good []string) error {
 
 func prepare(s *Session, bad, good []string, normalize func(string) (string, error)) error {
 	for _, group := range []struct {
-		expect Expect
-		label  string
-		srcs   []string
+		expect  Expect
+		errorID string
+		srcs    []string
 	}{
-		{ExpectInvalid, "违规", bad},
-		{ExpectValid, "合规", good},
+		{ExpectInvalid, "stages.invalid_example", bad},
+		{ExpectValid, "stages.valid_example", good},
 	} {
 		for i, src := range group.srcs {
 			code, err := normalize(src)
 			if err != nil {
-				return fmt.Errorf("第 %d 个%s示例无法解析：%w", i+1, group.label, err)
+				return i18n.Wrap(err, group.errorID, i18n.Data{"Index": i + 1})
 			}
 			s.AddCase(OriginUser, group.expect, code)
 		}

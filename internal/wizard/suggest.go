@@ -2,11 +2,11 @@ package wizard
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/draft"
+	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
 )
 
@@ -32,10 +32,9 @@ type Suggester func(ctx context.Context, l lang.Language, req SuggestRequest) ([
 // suggestCases 让 AI 生成一批用例并逐条审阅，用户可以要求再生成一批。
 // 调用失败只提示，不中断向导。
 func (w *Wizard) suggestCases(ctx context.Context, d *draft.Draft, expect string) error {
-	label := expectLabel[expect]
 	hint := ""
 	for {
-		w.printf("正在让 AI 生成%s用例…\n", label)
+		w.line("wizard.suggest.start", i18n.Data{"Invalid": expect == draft.ExpectInvalid})
 		sugs, err := w.Suggest(ctx, w.language, SuggestRequest{
 			ID: d.ID, Spec: d.Spec, Expect: expect, Existing: d.Cases, Hint: hint,
 		})
@@ -43,18 +42,18 @@ func (w *Wizard) suggestCases(ctx context.Context, d *draft.Draft, expect string
 			if ctx.Err() != nil {
 				return ask.ErrCanceled
 			}
-			w.printf("AI 生成失败：%v\n", err)
+			w.line("wizard.suggest.failed", i18n.Data{"Err": w.Locale.Error(err)})
 			return nil
 		}
 		kept := 0
 		if len(sugs) == 0 {
-			w.printf("AI 没有给出可用的用例。\n")
+			w.line("wizard.suggest.empty")
 		} else if kept, err = w.reviewSuggestions(d, expect, sugs); err != nil {
 			return err
 		}
-		key, err := w.Ask.Choose(fmt.Sprintf("这一批保留了 %d 条，接下来？", kept), []ask.Choice{
-			{Key: "done", Label: "继续"},
-			{Key: "more", Label: "再生成一批"},
+		key, err := w.Ask.Choose(w.Locale.T("wizard.suggest.next", i18n.Data{"Count": kept}), []ask.Choice{
+			w.choice("done", "wizard.suggest.done"),
+			w.choice("more", "wizard.suggest.more"),
 		})
 		if err != nil {
 			return err
@@ -63,8 +62,8 @@ func (w *Wizard) suggestCases(ctx context.Context, d *draft.Draft, expect string
 			return nil
 		}
 		hint, err = w.Ask.Text(ask.Text{
-			Title: "对下一批有什么要求？",
-			Hint:  "可以留空，例如：多来几个嵌套在 if 里的",
+			Title: w.Locale.T("wizard.suggest.request"),
+			Hint:  w.Locale.T("wizard.suggest.hint"),
 		})
 		if err != nil {
 			return err
@@ -73,18 +72,21 @@ func (w *Wizard) suggestCases(ctx context.Context, d *draft.Draft, expect string
 }
 
 func (w *Wizard) reviewSuggestions(d *draft.Draft, expect string, sugs []Suggestion) (int, error) {
-	label := expectLabel[expect]
+	invalid := expect == draft.ExpectInvalid
 	kept := 0
 	for i, s := range sugs {
-		w.printf("\nAI 建议的%s用例 %d/%d：%s\n", label, i+1, len(sugs), s.Title)
+		w.printf("\n")
+		w.line("wizard.suggest.preview", i18n.Data{
+			"Invalid": invalid, "Number": i + 1, "Total": len(sugs), "Title": s.Title,
+		})
 		for _, l := range strings.Split(strings.TrimRight(s.Code, "\n"), "\n") {
 			w.printf("    %s\n", l)
 		}
-		key, err := w.Ask.Choose("怎么处理这条用例？", []ask.Choice{
-			{Key: "keep", Label: "保留"},
-			{Key: "edit", Label: "修改后保留"},
-			{Key: "drop", Label: "丢弃"},
-			{Key: "drop_rest", Label: "丢弃剩下的全部"},
+		key, err := w.Ask.Choose(w.Locale.T("wizard.suggest.choose"), []ask.Choice{
+			w.choice("keep", "wizard.suggest.keep"),
+			w.choice("edit", "wizard.suggest.edit"),
+			w.choice("drop", "wizard.suggest.drop"),
+			w.choice("drop_rest", "wizard.suggest.drop_rest"),
 		})
 		if err != nil {
 			return kept, err
@@ -107,7 +109,7 @@ func (w *Wizard) reviewSuggestions(d *draft.Draft, expect string, sugs []Suggest
 			return kept, err
 		}
 		kept++
-		w.printf("已保留为%s用例 #%d\n", label, d.Count(expect))
+		w.line("wizard.suggest.kept", i18n.Data{"Invalid": invalid, "Number": d.Count(expect)})
 	}
 	return kept, nil
 }
@@ -115,8 +117,8 @@ func (w *Wizard) reviewSuggestions(d *draft.Draft, expect string, sugs []Suggest
 func (w *Wizard) editSuggestion(s Suggestion, expect string) (draft.Case, error) {
 	var c draft.Case
 	_, err := w.Ask.Text(ask.Text{
-		Title:      "修改这条用例",
-		Hint:       "回车提交，Alt+Enter 换行；也可以改成 @文件 引用",
+		Title:      w.Locale.T("wizard.suggest.edit_title"),
+		Hint:       w.Locale.T("wizard.suggest.edit_hint"),
 		Default:    strings.TrimRight(s.Code, "\n"),
 		Multiline:  true,
 		Complete:   ask.CompleteFiles,
