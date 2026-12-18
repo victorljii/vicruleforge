@@ -1,4 +1,0 @@
-rule:
-  pattern:
-    context: func _() { ioutil.$FUNC($$$ARGS) }
-    selector: call_expression

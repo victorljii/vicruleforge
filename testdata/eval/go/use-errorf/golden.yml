@@ -1,4 +1,0 @@
-rule:
-  pattern:
-    context: func _() { errors.New(fmt.Sprintf($$$ARGS)) }
-    selector: call_expression
