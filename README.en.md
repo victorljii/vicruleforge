@@ -1,63 +1,87 @@
-<p align="center">
-  <img src="./assets/readme/hero.en.svg" width="100%" alt="VicRuleForge turns coding conventions into ast-grep rules. This Go rule flags defer directly inside a loop but allows it inside an anonymous function.">
-</p>
+![VicRuleForge Go example: calls deferred directly in a loop accumulate until the outer function returns. Inside an immediately invoked closure, x() runs on each iteration.](./assets/readme/hero.en.svg)
 
 **English** · [简体中文](./README.md)
 
-**VicRuleForge** is a CLI that turns a coding convention and a few examples into an [ast-grep](https://ast-grep.github.io/) rule. A language model writes and revises the rule, and ast-grep checks it against each example. **You can then scan your project without a model.**
+### VicRuleForge turns a coding convention and a set of valid and invalid examples into a runnable [ast-grep](https://ast-grep.github.io/) rule.
 
-Why flag only the loop on the left? In Go, deferred calls run when the enclosing function returns. On the left, pending calls pile up with each iteration. On the right, the anonymous function returns on every iteration, so `x()` runs each time. [See the scan tests](./internal/astgrep/integration_test.go).
-
-VicRuleForge supports **Go, Java, and Kotlin**, one language per rule. It checks syntax, not types, data flow, or calls across files.
+VicRuleForge generates ast-grep rules for **Go, Java, and Kotlin**.
 
 ## Install
 
-With Go 1.25.14 or later, run this from the root of this repository:
+**Prerequisites**
+
+- **Go ≥ 1.25.14** to build and install VicRuleForge.
+- **[ast-grep](https://ast-grep.github.io/) ≥ 0.51.3**. Add its directory to `PATH` or set `VICRULEFORGE_ASTGREP` to the full path of the executable. On Windows, use the native `ast-grep.exe`.
+
+We recommend building from source:
 
 ```sh
-go install ./cmd/vicruleforge
+git clone https://github.com/victorljii/vicruleforge.git
+cd vicruleforge
+go build -o ./bin/ ./cmd/vicruleforge
 ```
 
-Add Go's binary directory (`GOBIN`, or `GOPATH/bin` by default) to your `PATH`. You'll also need **ast-grep 0.51.3 or later**:
-
-- **macOS / Linux:** Run `npm install -g @ast-grep/cli@0.51.3` or download a [prebuilt binary](https://github.com/ast-grep/ast-grep/releases/tag/0.51.3).
-- **Windows:** Download the native `ast-grep.exe` from the [release page](https://github.com/ast-grep/ast-grep/releases/tag/0.51.3) and add its directory to your `PATH`. VicRuleForge doesn't accept npm's `.cmd` wrapper.
+Add the resulting `bin` directory to `PATH` to run `vicruleforge` from other projects. Alternatively, run `go install ./cmd/vicruleforge` from the repository root. [See installation details](./docs/usage.en.md#install).
 
 ## Create your first rule
 
-Set `OPENAI_API_KEY` to your API key and `VICRULEFORGE_MODEL` to the model name. VicRuleForge uses OpenAI by default. To use another Chat Completions provider, set `OPENAI_BASE_URL` to its API base URL. [Configuration example (in Chinese)](./docs/usage.md#配置).
+Configure the model with YAML. Run `vicruleforge info` to find the global configuration path, then create or edit `config.yaml`:
 
-From the root of the Go project you want to scan, start the wizard:
-
-```sh
-vicruleforge new no-defer-in-loop --locale en -o .
+```yaml
+api_key: "your-api-key"
+model: "your-model-name"
+base_url: https://api.openai.com/v1  # Optional when using OpenAI
 ```
 
-1. **What should this rule check?** Enter “Flag `defer` directly inside a `for` loop, but allow it inside an anonymous function within the loop.”
-2. **Invalid case:** Paste `for { defer x() }` and press Enter. Press Enter again on an empty line to continue.
-3. **Valid case:** Paste `for { func() { defer x() }() }` and submit it the same way.
+You can also use [environment variables](./docs/usage.en.md#configuration).
+
+Create the `no-defer-in-loop` rule:
+
+```sh
+vicruleforge new no-defer-in-loop -o . --lang go
+```
+
+1. Specification
+   ```text
+   Disallow defer directly inside a for loop, but allow it inside an anonymous function within the loop.
+   ```
+2. Invalid case
+   ```go
+   for {
+       defer x()
+   }
+   ```
+3. Valid case
+   ```go
+   for {
+       func() {
+           defer x()
+       }()
+   }
+   ```
 4. Choose **Generate the rule**. Once validation passes, choose **Save the rule bundle**.
 
-The `-o .` option saves an extra copy in `./no-defer-in-loop/`. It contains the rule (`rule.yml`), the test cases (`test.yml`), and your original convention (`spec.md`). To scan the current project, run:
+`-o .` saves an extra copy in `./no-defer-in-loop/`. It contains the rule (`rule.yml`), the test cases (`test.yml`), and the original specification (`spec.md`). To scan a project, run:
 
 ```sh
-ast-grep scan -r ./no-defer-in-loop/rule.yml .
+ast-grep scan -r ./no-defer-in-loop/rule.yml /path/to/project
 ```
 
-Go is the default. For Java or Kotlin, add `--lang java` or `--lang kotlin` to `new`. Neither requires a JDK or a Kotlin compiler. The `--locale` flag controls the interface language, which defaults to English.
-
-## Fix false positives and missed matches
-
-Open the same copy you used for the scan:
+## Refine a rule to fix false positives and false negatives
 
 ```sh
-vicruleforge refine ./no-defer-in-loop --locale en
+vicruleforge refine no-defer-in-loop
 ```
 
-Add a false positive as a **valid case** and a missed match as an **invalid case**. VicRuleForge reruns all cases against the existing rule and asks the model to revise it only if a case fails. Saving updates only the copy you opened, not the primary bundle.
+Add false positives as **valid cases** and missed violations as **invalid cases**. VicRuleForge can then revise the rule. To update the copy used in the scan above, run `vicruleforge refine ./no-defer-in-loop` instead.
 
-## Data and privacy
+## Contributing
 
-When you generate or refine a rule, VicRuleForge may send your convention, code examples, rule, and failing cases to the configured model provider. Local drafts and run logs can also contain source code. Run `vicruleforge info` to locate the data directory. If others only need to scan code, review and share just `rule.yml`.
+Help us improve VicRuleForge!
 
-**Further reading (in Chinese):** [User guide](./docs/usage.md) · [Source snippets and AI-generated cases](./docs/usage.md#使用) · [Resume a draft](./docs/usage.md#管理草稿) · [Non-interactive mode](./docs/usage.md#非交互运行)
+- **Report an issue:** Include the target language, the rule description, a minimal example with sensitive details removed, and the expected and actual results.
+- **Contribute changes:** Add test cases, improve documentation or translations, fix bugs, or build new features.
+
+---
+
+For more guidance, see the [user guide](./docs/usage.en.md).

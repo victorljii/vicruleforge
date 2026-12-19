@@ -1,14 +1,45 @@
 # VicRuleForge 使用手册
 
-[返回首页](../README.md) · [安装](../README.md#安装) · [模型配置](#配置) · [交互向导](#使用) · [非交互运行](#非交互运行) · [退出码](#退出码) · [开发](#开发)
+[English](./usage.en.md) · **简体中文**
 
-## 其他安装方式
+[返回首页](../README.md) · [安装](#安装) · [模型配置](#配置) · [交互向导](#使用) · [非交互运行](#非交互运行) · [退出码](#退出码) · [开发](#开发)
+
+## 安装
+
+### 本地编译
+
+想自己管理可执行文件，或先试用再决定是否加入 `PATH`，可以用 **Go 1.25.14 或更高版本**从源码编译。已有源码时，在仓库根目录执行最后一行即可。
+
+```sh
+git clone https://github.com/victorljii/vicruleforge.git
+cd vicruleforge
+go build -o ./bin/ ./cmd/vicruleforge
+```
+
+保留 `./bin/` 末尾的斜杠，Go 会按当前平台为可执行文件命名。装有 [GNU Make](https://www.gnu.org/software/make/) 时，可用 `make build` 替代最后一行，或用 `make build BINDIR=dist` 把产物放到 `dist/`。
+
+在仓库根目录验证默认构建，无需配置模型或安装 ast-grep：
+
+- **macOS / Linux**：`./bin/vicruleforge --help`
+- **Windows PowerShell**：`.\bin\vicruleforge.exe --help`
+
+运行二进制不需要 Go 或 Make。要在其他项目中使用下文的命令，把 `bin` 目录的绝对路径加入 `PATH`，或将命令中的 `vicruleforge` 换成可执行文件的完整路径。
+
+便携安装通常把配置、规则包、草稿和日志放在可执行文件旁。运行 `vicruleforge info` 确认[数据目录](#数据目录)。升级时只替换可执行文件，别删除整个 `bin/`；如果要把数据放到别处，请设置 `VICRULEFORGE_HOME`。
+
+### 其他安装方式
+
+如果希望 Go 管理安装位置，在仓库根目录执行 `go install ./cmd/vicruleforge`，并将 `GOBIN`（默认是 `GOPATH` 下的 `bin`）加入 `PATH`。
 
 如果 Go 能访问远端模块，可以跳过克隆仓库的步骤，直接安装远端版本：
 
 ```sh
 go install github.com/victorljii/vicruleforge/cmd/vicruleforge@latest
 ```
+
+### 安装 ast-grep
+
+生成和验证规则需要 [ast-grep 0.51.3 或更高版本](https://ast-grep.github.io/guide/quick-start.html#installation)。安装后用 `ast-grep --version` 检查版本。
 
 如果 `PATH` 中有多个 ast-grep 版本，可将 `VICRULEFORGE_ASTGREP` 设为原生可执行文件的完整路径。Windows 上请指向 `ast-grep.exe`，不要指向 `.cmd` 或 `.bat`。这个变量只影响 VicRuleForge；手动扫描时仍需使用 `PATH` 中的命令或写出完整路径。
 
@@ -40,7 +71,7 @@ vicruleforge draft list --locale zh-CN
 
 ## 使用
 
-完成[安装](../README.md#安装)和[模型配置](#配置)后，在终端里运行以下任一命令：
+完成[安装](#安装)和[模型配置](#配置)后，在终端里运行以下任一命令：
 
 ```powershell
 vicruleforge new no-defer-in-loop
@@ -50,7 +81,7 @@ vicruleforge new no-println --lang kotlin
 
 例如，创建 Java 规则时，规范可写「禁止在普通 for 和增强 for 循环内直接调用 `repo.save`」。违规用例粘贴 `for (User u : users) { repo.save(u); }`，合规用例粘贴 `repo.save(u);`。Kotlin 规则可直接粘贴 `fun greet() { println("hello") }` 或引用 `.kt` 文件。
 
-`<规则名>` 就是规则 ID，只能包含小写字母、数字和连字符。向导会依次询问：
+`<规则名>` 就是规则 ID，必须以小写字母或数字开头，只能包含小写字母、数字和连字符。向导会依次询问：
 
 1. **这条规则要检查什么。** 回车提交，Alt+Enter 或 Ctrl+J 换行。
 2. **违规用例，至少一条。** 每次输入一条：要么引用文件，要么直接粘贴一段代码，或者输入 `?ai` 让 AI 生成。留空回车进入下一步。
@@ -188,24 +219,6 @@ locale: zh-CN
 
 建议通过环境变量 `OPENAI_API_KEY` 提供密钥。若改用配置文件的 `api_key` 字段，请勿提交该文件。`base_url` 默认为 `https://api.openai.com/v1`，客户端会追加 `/chat/completions`。
 
-## 本地编译
-
-需要 [GNU make](https://www.gnu.org/software/make/)（Windows 上可以用 `choco install make` 或 `scoop install make`）。
-
-```bash
-make build    # 编译出 ./bin/vicruleforge（Windows 上是 vicruleforge.exe）
-make test     # 跑测试
-make vet      # 静态检查
-```
-
-编译出来后直接试用：
-
-```bash
-make run ID=no-defer-in-loop
-make run ID=no-db-in-loop TARGET_LANG=java
-make run ID=no-defer-in-loop SPEC="for 循环体里禁止直接 defer，应抽成函数" BAD=bad.go GOOD=good.go
-```
-
 ## 退出码
 
 | 退出码 | 含义 |
@@ -239,6 +252,24 @@ ast-grep scan -r bundles/no-defer-in-loop/rule.yml ./你的代码目录
 - 编译 `CLAUDE.md` 等规范文档、从 commit diff 生成规则
 
 ## 开发
+
+### 使用 GNU Make
+
+以下快捷命令需要 GNU Make（Windows 上可以用 `choco install make` 或 `scoop install make`）。只想[编译二进制](#本地编译)时不需要 Make。
+
+```sh
+make build    # 编译到 bin/
+make test     # 跑测试
+make vet      # 静态检查
+```
+
+`make run` 会先编译，再用本地程序创建规则：
+
+```sh
+make run ID=no-defer-in-loop
+make run ID=no-db-in-loop TARGET_LANG=java
+make run ID=no-defer-in-loop SPEC="for 循环体里禁止直接 defer，应抽成函数" BAD=bad.go GOOD=good.go
+```
 
 ### 新增界面语言
 

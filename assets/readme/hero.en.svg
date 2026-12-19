@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="504" viewBox="0 0 1200 504"
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="624" viewBox="0 0 1200 624"
      role="img" aria-labelledby="title desc">
   <title id="title">VicRuleForge: Turn coding conventions into ast-grep rules</title>
-  <desc id="desc">The Go rule no-defer-in-loop flags defer directly inside a loop but allows it inside an immediately invoked anonymous function.</desc>
-  <rect width="1200" height="504" rx="24" fill="#101923"/>
+  <desc id="desc">The Go rule no-defer-in-loop flags calls that accumulate until the outer function returns. In the closure, x() runs at the end of each iteration.</desc>
+  <rect width="1200" height="624" rx="24" fill="#101923"/>
 
   <g font-family="Segoe UI, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" fill="#F3F7FA">
     <g id="heading">
@@ -16,7 +16,7 @@
       <text x="130" y="95" font-size="66" font-weight="700" letter-spacing="-2">VicRuleForge</text>
       <text x="1144" y="88" text-anchor="end" font-size="32">From examples to <tspan fill="#65E4C3" font-weight="600">ast-grep</tspan> rules</text>
     </g>
-    <path d="M56 139H1144M600 181V450" stroke="#A3B6CA" stroke-opacity=".26" stroke-width="2"/>
+    <path d="M56 139H1144M600 181V572" stroke="#A3B6CA" stroke-opacity=".26" stroke-width="2"/>
 
     <g id="verdicts" font-size="38" font-weight="700">
       <g fill="#FF997E">
@@ -31,6 +31,13 @@
         <text x="254" y="209">In the loop body</text>
         <text x="854" y="209">In a closure</text>
       </g>
+    </g>
+
+    <g id="defer-timing" font-size="34">
+      <text x="56" y="526">Deferred calls pile up until</text>
+      <text x="56" y="576">the <tspan fill="#FF997E">outer function returns</tspan>.</text>
+      <text x="656" y="526">The closure returns each time,</text>
+      <text x="656" y="576">so x() runs <tspan fill="#65E4C3">every iteration</tspan>.</text>
     </g>
   </g>
 

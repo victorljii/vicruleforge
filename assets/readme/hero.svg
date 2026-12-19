@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="504" viewBox="0 0 1200 504"
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="624" viewBox="0 0 1200 624"
      role="img" aria-labelledby="title desc">
   <title id="title">VicRuleForge · 把代码约定变成 ast-grep 规则</title>
-  <desc id="desc">Go 规则 no-defer-in-loop：直接位于循环中的 defer x() 会被命中，立即调用的匿名函数内的 defer x() 不会被命中。</desc>
-  <rect width="1200" height="504" rx="24" fill="#101923"/>
+  <desc id="desc">Go 规则 no-defer-in-loop：循环里直接 defer 的调用会累积到外层函数返回；放进每轮立即调用的匿名函数里，x() 会在该函数每次返回时执行。</desc>
+  <rect width="1200" height="624" rx="24" fill="#101923"/>
 
   <g font-family="Segoe UI, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" fill="#F3F7FA">
     <g id="heading">
@@ -16,7 +16,7 @@
       <text x="130" y="95" font-size="66" font-weight="700" letter-spacing="-2">VicRuleForge</text>
       <text x="1144" y="88" text-anchor="end" font-size="34">把代码约定变成 <tspan fill="#65E4C3" font-weight="600">ast-grep</tspan> 规则</text>
     </g>
-    <path d="M56 139H1144M600 181V450" stroke="#A3B6CA" stroke-opacity=".26" stroke-width="2"/>
+    <path d="M56 139H1144M600 181V572" stroke="#A3B6CA" stroke-opacity=".26" stroke-width="2"/>
 
     <g id="verdicts" font-size="38" font-weight="700">
       <g fill="#FF997E">
@@ -31,6 +31,13 @@
         <text x="180" y="209">循环内直接 defer</text>
         <text x="780" y="209">匿名函数内 defer</text>
       </g>
+    </g>
+
+    <g id="defer-timing" font-size="36">
+      <text x="56" y="526">延迟调用逐轮累积，</text>
+      <text x="56" y="576">等到<tspan fill="#FF997E">外层函数返回</tspan>才执行。</text>
+      <text x="656" y="526">匿名函数每轮都返回，</text>
+      <text x="656" y="576">所以 x() <tspan fill="#65E4C3">每轮都会执行</tspan>。</text>
     </g>
   </g>
 
