@@ -14,3 +14,4 @@ sgconfig.yml
 /bundles/
 /drafts/
 /runs/
+/.agents/skills/beautify-github-readme/
