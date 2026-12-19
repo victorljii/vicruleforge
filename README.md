@@ -2,6 +2,8 @@
   <img src="./assets/readme/hero.svg" width="100%" alt="VicRuleForge：把代码约定变成 ast-grep 规则。Go 示例：命中循环里直接写的 defer，放行匿名函数里的 defer。">
 </p>
 
+[English](./README.en.md) · **简体中文**
+
 **VicRuleForge** 把一句代码约定和一组正反例变成可执行的 [ast-grep](https://ast-grep.github.io/) 规则。模型负责生成和修正规则，ast-grep 逐条验证样例。**用生成的规则扫描项目时，不需要模型。**
 
 为什么图中只有左边违规？Go 会把 `defer` 注册的调用推迟到所属函数返回。左边的调用会随循环累积，右边的 `x()` 则在每轮匿名函数返回时执行。[查看这组扫描测试](./internal/astgrep/integration_test.go)

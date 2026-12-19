@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="504" viewBox="0 0 1200 504"
+     role="img" aria-labelledby="title desc">
+  <title id="title">VicRuleForge: Turn coding conventions into ast-grep rules</title>
+  <desc id="desc">The Go rule no-defer-in-loop flags defer directly inside a loop but allows it inside an immediately invoked anonymous function.</desc>
+  <rect width="1200" height="504" rx="24" fill="#101923"/>
+
+  <g font-family="Segoe UI, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" fill="#F3F7FA">
+    <g id="heading">
+      <g transform="translate(56 48)" fill="none" stroke="#65E4C3" stroke-width="6" stroke-linecap="round">
+        <path d="M8 15V34Q8 46 20 46H43M8 21H28Q40 21 40 9"/>
+        <circle cx="8" cy="8" r="6"/>
+        <circle cx="40" cy="5" r="5"/>
+        <circle cx="49" cy="46" r="5"/>
+      </g>
+      <text x="130" y="95" font-size="66" font-weight="700" letter-spacing="-2">VicRuleForge</text>
+      <text x="1144" y="88" text-anchor="end" font-size="32">From examples to <tspan fill="#65E4C3" font-weight="600">ast-grep</tspan> rules</text>
+    </g>
+    <path d="M56 139H1144M600 181V450" stroke="#A3B6CA" stroke-opacity=".26" stroke-width="2"/>
+
+    <g id="verdicts" font-size="38" font-weight="700">
+      <g fill="#FF997E">
+        <path d="M56 182H62V212H56Z"/>
+        <text x="82" y="211">Flagged</text>
+      </g>
+      <g fill="#65E4C3">
+        <path d="M656 182H662V212H656Z"/>
+        <text x="682" y="211">Allowed</text>
+      </g>
+      <g fill="#A3B6CA" font-size="30" font-weight="400">
+        <text x="254" y="209">In the loop body</text>
+        <text x="854" y="209">In a closure</text>
+      </g>
+    </g>
+  </g>
+
+  <g font-family="Consolas, SFMono-Regular, Menlo, monospace" font-size="40" fill="#F3F7FA">
+    <g id="direct-defer" transform="translate(56 0)">
+      <path d="M14 307V334H42" fill="none" stroke="#FF997E" stroke-width="3"/>
+      <rect x="52" y="307" width="256" height="52" rx="8" fill="#FF997E" fill-opacity=".12"/>
+      <text y="289">for {</text>
+      <text x="64" y="345"><tspan fill="#FF997E" font-weight="700">defer</tspan> x()</text>
+      <text y="401">}</text>
+    </g>
+    <g id="function-boundary" transform="translate(656 0)">
+      <path d="M14 300V392H40" fill="none" stroke="#A3B6CA" stroke-opacity=".5" stroke-width="3"/>
+      <path d="M74 339V357H102" fill="none" stroke="#65E4C3" stroke-width="3"/>
+      <rect x="112" y="332" width="256" height="48" rx="8" fill="#65E4C3" fill-opacity=".12"/>
+      <text y="282">for {</text>
+      <text x="60" y="325"><tspan fill="#65E4C3">func</tspan>() {</text>
+      <text x="124" y="368"><tspan fill="#65E4C3" font-weight="700">defer</tspan> x()</text>
+      <text x="60" y="411">}()</text>
+      <text y="454">}</text>
+    </g>
+  </g>
+</svg>
