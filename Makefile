@@ -8,11 +8,15 @@ ifeq ($(OS),Windows_NT)
 	BINARY := $(BINDIR)/vicruleforge.exe
 endif
 
-.PHONY: build test vet fmt run clean
+.PHONY: build install test vet fmt run clean
 
 # 编译到 $(BINDIR)，Windows 上是 bin/vicruleforge.exe。
 build:
 	go build -o $(BINARY) ./cmd/vicruleforge
+
+# 先编译到 $(BINDIR)，再安装到 GOBIN（默认 GOPATH/bin）。
+install:
+	go install ./cmd/vicruleforge
 
 test:
 	go test ./...
