@@ -18,7 +18,7 @@ import (
 func newRefineCmd(l i18n.Locale) *cobra.Command {
 	var o newOptions
 	cmd := &cobra.Command{
-		Use:   "refine " + l.T("cmd.rule_target"),
+		Use:   "refine " + l.T("cmd.rule_name"),
 		Short: l.T("cmd.refine.short"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -36,12 +36,16 @@ func newRefineCmd(l i18n.Locale) *cobra.Command {
 	flags.StringVar(&o.purpose, "purpose", "", l.T("cmd.refine.purpose"))
 	flags.StringVar(&o.severity, "severity", "", l.T("cmd.refine.severity"))
 	flags.StringVarP(&o.output, "output", "o", "", l.T("cmd.output"))
+	flags.BoolVar(&o.overwrite, "overwrite", false, l.T("cmd.refine.overwrite"))
 	flags.IntVar(&o.maxRepair, "max-repair", 3, l.T("cmd.refine.max_repair"))
 	flags.StringVar(&o.model, "model", "", l.T("cmd.refine.model"))
 	return cmd
 }
 
 func validateRefineOptions(o newOptions) error {
+	if o.overwrite && (!o.yes || strings.TrimSpace(o.output) == "") {
+		return i18n.NewError("cmd.refine.overwrite_requires_output")
+	}
 	if o.maxRepair < 0 || o.severity != "" && !rule.ValidSeverity(o.severity) {
 		return i18n.NewError("cmd.refine.invalid_options")
 	}
@@ -55,30 +59,10 @@ func validateRefineOptions(o newOptions) error {
 	return nil
 }
 
-func loadRefineDraft(dataDir, target string) (*draft.Draft, error) {
-	dir := target
-	if rule.ValidID(target) {
-		dir = filepath.Join(bundlesDir(dataDir), target)
+func runRefine(cmd *cobra.Command, id string, o newOptions) error {
+	if !rule.ValidID(id) {
+		return i18n.NewError("cmd.invalid_id", i18n.Data{"ID": id})
 	}
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, err
-	}
-	src, err := bundle.Load(dir)
-	if err != nil {
-		return nil, i18n.Wrap(err, "cmd.bundle.read", i18n.Data{"Dir": dir})
-	}
-	d, err := draft.ForRefine(dir, src)
-	if err != nil {
-		return nil, err
-	}
-	if rule.ValidID(target) && d.ID != target {
-		return nil, i18n.NewError("cmd.refine.mismatch", i18n.Data{"Name": target, "ID": d.ID})
-	}
-	return d, nil
-}
-
-func runRefine(cmd *cobra.Command, target string, o newOptions) error {
 	if err := validateRefineOptions(o); err != nil {
 		return err
 	}
@@ -89,13 +73,15 @@ func runRefine(cmd *cobra.Command, target string, o newOptions) error {
 	if err != nil {
 		return err
 	}
-	d, err := loadRefineDraft(layout.Dir, target)
-	if err != nil {
-		return err
-	}
-	dir := d.Revision.Dir
-	if o.yes && draftStore(layout.Dir).Exists(d.ID) {
-		return i18n.NewError("cmd.refine.conflict", i18n.Data{"ID": d.ID})
+	var d *draft.Draft
+	if o.yes {
+		d, err = draft.LoadPrimary(bundlesDir(layout.Dir), id)
+		if err != nil {
+			return err
+		}
+		if draftStore(layout.Dir).Exists(id) {
+			return i18n.NewError("cmd.refine.conflict", i18n.Data{"ID": id})
+		}
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -122,8 +108,9 @@ func runRefine(cmd *cobra.Command, target string, o newOptions) error {
 		if o.maxRepair == 0 {
 			w.Suggest = nil
 		}
-		return w.Refine(ctx, dir)
+		return w.Refine(ctx, id)
 	}
+	dir := d.Revision.Dir
 	l, err := languages.Get(d.Language)
 	if err != nil {
 		return err

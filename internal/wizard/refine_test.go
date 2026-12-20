@@ -34,7 +34,7 @@ func TestRefinePassesLocaleToGenerator(t *testing.T) {
 		_, err := e.w.AskRepairHint()
 		return nil, err
 	}
-	if err := e.w.Refine(t.Context(), dir); !errors.Is(err, wizard.ErrAborted) {
+	if err := e.w.Refine(t.Context(), "example"); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatal(err)
 	}
 	e.ask.done()
@@ -55,10 +55,13 @@ func TestRefinementResumePreservesOriginal(t *testing.T) {
 	if err := b.Save(dir, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.w.Refine(t.Context(), dir); !errors.Is(err, wizard.ErrAborted) {
+	if err := e.w.Refine(t.Context(), "example"); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatal(err)
 	}
 	e.ask.done()
+	if !strings.Contains(e.out.String(), "vicruleforge refine example") {
+		t.Fatalf("应提示按 ID 恢复：%s", e.out)
+	}
 	if saved, err := bundle.Load(dir); err != nil || saved != b {
 		t.Fatalf("退出迭代不应修改原包：%v %+v", err, saved)
 	}
@@ -85,7 +88,7 @@ func TestRefinementResumePreservesOriginal(t *testing.T) {
 		step{title: "已存在", reply: "overwrite"},
 		step{title: "额外保存", reply: "none"},
 	)
-	if err := e.w.Refine(t.Context(), dir); err != nil {
+	if err := e.w.Refine(t.Context(), "example"); err != nil {
 		t.Fatal(err)
 	}
 	e.ask.done()
@@ -130,23 +133,46 @@ func TestNewRefineIncludesGeneratedCases(t *testing.T) {
 
 func TestRefinementRejectsChangedSource(t *testing.T) {
 	e := newEnv(t, step{title: "下一步做什么", reply: "quit"})
-	dir := filepath.Join(t.TempDir(), "external")
+	dir := filepath.Join(e.w.BundlesDir, "example")
 	old := sampleResult("example", "原规则")
 	b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "## Specification\n\n旧规范\n"}
 	if err := b.Save(dir, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.w.Refine(t.Context(), dir); !errors.Is(err, wizard.ErrAborted) {
+	if err := e.w.Refine(t.Context(), "example"); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatal(err)
 	}
 	const changed = "## Specification\n\n外部修改\n"
 	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte(changed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.w.Refine(t.Context(), dir); err == nil || !strings.Contains(e.w.Locale.Error(err), "已变化") {
+	if err := e.w.Refine(t.Context(), "example"); err == nil || !strings.Contains(e.w.Locale.Error(err), "已变化") {
 		t.Fatalf("原包被外部修改后必须停止：%v", err)
 	}
 	if readFile(t, filepath.Join(dir, "spec.md")) != changed {
 		t.Fatal("覆盖了外部修改")
+	}
+}
+
+func TestRefinePreservesLegacyExternalDraft(t *testing.T) {
+	e := newEnv(t)
+	r := sampleResult("example", "原规则")
+	b := bundle.Bundle{RuleYAML: r.RuleYAML, TestsYAML: r.TestsYAML, Spec: "## Specification\n\n旧规范\n"}
+	if err := b.Save(filepath.Join(e.w.BundlesDir, "example"), false); err != nil {
+		t.Fatal(err)
+	}
+	d, err := draft.ForRefine(filepath.Join(t.TempDir(), "example"), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveDraft(t, e.store, d)
+	before := readFile(t, e.store.Path(d.ID))
+	for _, err := range []error{e.w.Refine(t.Context(), d.ID), e.w.Run(t.Context(), d.ID, wizard.Seed{})} {
+		if err == nil || !strings.Contains(e.w.Locale.Error(err), "外部") {
+			t.Fatalf("应提示保留外部草稿：%v", err)
+		}
+	}
+	if readFile(t, e.store.Path(d.ID)) != before {
+		t.Fatal("不应修改外部草稿")
 	}
 }

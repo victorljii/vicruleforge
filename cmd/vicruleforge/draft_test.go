@@ -97,7 +97,8 @@ func TestDraftList(t *testing.T) {
 	for id, body := range map[string]string{
 		"older":  `{"id":"older","updated_at":"2026-12-14T12:00:00Z"}`,
 		"recent": `{"id":"recent","language":"java","updated_at":"2026-12-15T12:00:00Z","cases":[{"expect":"invalid"},{"expect":"invalid"},{"expect":"valid"}]}`,
-		"same":   `{"id":"same","language":"kotlin","updated_at":"2026-12-15T12:00:00Z","revision":{"dir":"external"}}`,
+		"same":   `{"id":"same","language":"kotlin","updated_at":"2026-12-15T12:00:00Z","revision":{"dir":"bundles/same","primary":true}}`,
+		"legacy": `{"id":"legacy","language":"go","updated_at":"2026-12-15T11:00:00Z","revision":{"dir":"external"}}`,
 		"broken": `{`,
 		"backup": ``,
 	} {
@@ -117,8 +118,9 @@ func TestDraftList(t *testing.T) {
 		t.Fatal(out.String(), stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	want := []string{"规则名 语言 违规 合规 更新时间", "recent java 2 1 2026-12-15", "same kotlin 0 0", "older go 0 0", "broken 已损坏"}
-	if len(lines) != len(want) || !strings.Contains(lines[2], "refine") || !strings.Contains(lines[1], "new") {
+	want := []string{"规则名 语言 违规 合规 更新时间", "recent java 2 1 2026-12-15", "same kotlin 0 0", "legacy go 0 0", "older go 0 0", "broken 已损坏"}
+	if len(lines) != len(want) || !strings.Contains(lines[2], "refine") || !strings.Contains(lines[1], "new") ||
+		!strings.Contains(lines[3], "外部") || strings.Contains(lines[3], "refine") {
 		t.Fatal(out.String())
 	}
 	for i, prefix := range want {
@@ -129,7 +131,7 @@ func TestDraftList(t *testing.T) {
 	out.Reset()
 	if run([]string{"draft", "list", "--locale", "en"}, &out, &stderr) != 0 ||
 		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), "Rule Language Invalid Valid Updated Resume") ||
-		!strings.Contains(out.String(), "Corrupt") {
+		!strings.Contains(out.String(), "Corrupt") || !strings.Contains(out.String(), "external") {
 		t.Fatalf("英文草稿列表：%s %s", &out, &stderr)
 	}
 	if b, err := os.ReadFile(store.Path("broken")); err != nil || string(b) != "{" {

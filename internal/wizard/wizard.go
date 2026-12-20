@@ -98,7 +98,7 @@ func (w *Wizard) finish(err error, d *draft.Draft) error {
 	if err != nil && d != nil && w.Store.Exists(d.ID) {
 		w.printf("\n")
 		if d.Revision != nil && d.Revision.Dir != "" {
-			w.line("wizard.resume_refine", i18n.Data{"Dir": d.Revision.Dir})
+			w.line("wizard.resume_refine", i18n.Data{"ID": d.ID})
 		} else {
 			w.line("wizard.resume_new", i18n.Data{"ID": d.ID})
 		}
@@ -122,8 +122,11 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 	case err != nil:
 		return nil, err
 	}
-	if d.Revision != nil && d.Revision.Dir != "" {
-		return nil, i18n.NewError("wizard.draft.refine_exists", i18n.Data{"Dir": d.Revision.Dir})
+	if d.Revision.External() {
+		return nil, i18n.NewError("wizard.draft.external", i18n.Data{"ID": id})
+	}
+	if d.Revision != nil && d.Revision.Primary {
+		return nil, i18n.NewError("wizard.draft.refine_exists", i18n.Data{"ID": id})
 	}
 	if d.Language == "" {
 		d.Language = lang.DefaultID

@@ -28,6 +28,10 @@ func TestRefineLocaleDiagnostics(t *testing.T) {
 		{"refine example --yes --locale zh-CN", "指定改进内容"},
 		{"refine example --purpose= --locale en", "--yes"},
 		{"refine example --purpose=why --locale zh-CN", "--yes"},
+		{"refine ./example --locale en", "rule name"},
+		{"refine ../example --locale zh-CN", "规则名"},
+		{"refine example --yes --spec x --overwrite --locale en", "--output"},
+		{"refine example -o . --overwrite --locale zh-CN", "--yes"},
 		{"refine example --yes --spec x --locale en", "Failed to read rule bundle"},
 		{"refine example --yes --spec x --locale zh-CN", "读取规则包"},
 	} {
@@ -75,7 +79,7 @@ func TestRefinePurpose(t *testing.T) {
 	}
 }
 
-func TestRefineByIDAndPath(t *testing.T) {
+func TestRefineByIDOnly(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv(home.EnvHome, data)
 	t.Setenv(astgrep.EnvBin, astgreptest.Runner(t).Bin)
@@ -122,12 +126,41 @@ func TestRefineByIDAndPath(t *testing.T) {
 		t.Fatalf("迭代日志：%v %v", logs, err)
 	}
 	checkPurposeLog(t, logs[0], "避免副作用", "原始规范\n\n## Additional specification\n\n- 还要禁止 y")
-	if code := run([]string{"refine", external, "--severity", "error", "--yes", "--max-repair", "0"}, &out, &errb); code != 0 {
-		t.Fatalf("外部包迭代失败：%d %s", code, &errb)
+	if code := run([]string{"refine", external, "--severity", "error", "--yes", "--max-repair", "0"}, &out, &errb); code != exitError {
+		t.Fatal("不能直接迭代项目目录")
 	}
-	other := load(external)
-	if load(dir) != got || !strings.Contains(other.RuleYAML, "severity: error") || other.TestsYAML != externalBefore.TestsYAML {
-		t.Fatalf("外部包应独立更新，纯元信息修改不应改写测试：%+v", other)
+	if load(dir) != got || load(external) != externalBefore {
+		t.Fatal("拒绝外部路径时主包和项目副本都应保持不变")
+	}
+}
+
+func TestRefineExportRequiresSeparateConsent(t *testing.T) {
+	data, parent := t.TempDir(), t.TempDir()
+	t.Setenv(home.EnvHome, data)
+	t.Setenv(astgrep.EnvBin, astgreptest.Runner(t).Bin)
+	primary := makeExample(t, bundlesDir(data))
+	copyDir := makeExample(t, parent)
+	load := func(dir string) bundle.Bundle {
+		t.Helper()
+		b, err := bundle.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	before := load(copyDir)
+	var out, stderr bytes.Buffer
+	args := []string{"refine", "example", "--yes", "--max-repair", "0", "-o", parent}
+	if code := run(append(args, "--severity", "error"), &out, &stderr); code != exitError ||
+		!strings.Contains(load(primary).RuleYAML, "severity: error") || load(copyDir) != before {
+		t.Fatalf("--yes 只更新主包，导出冲突必须报错：%d %s", code, &stderr)
+	}
+	if code := run([]string{"export", "example", "-o", parent, "--overwrite"}, &out, &stderr); code != exitOK || load(copyDir) != load(primary) {
+		t.Fatalf("应能单独重试导出：%d %s", code, &stderr)
+	}
+	if code := run(append(args, "--severity", "hint", "--overwrite"), &out, &stderr); code != exitOK ||
+		!strings.Contains(load(copyDir).RuleYAML, "severity: hint") || load(copyDir) != load(primary) || out.Len() != 0 {
+		t.Fatalf("显式授权应导出更新后的完整包：%d %s", code, &stderr)
 	}
 }
 

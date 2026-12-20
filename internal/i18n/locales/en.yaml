@@ -67,9 +67,10 @@ cmd.new.no_bad: "Warning: No violations supplied (--bad). Testing only with mode
 cmd.new.no_good: "Note: No valid examples supplied (--good). The rule cannot be checked for false positives in your code."
 cmd.new.saved: "Saved rule bundle: {{.Dir}}"
 
-cmd.rule_target: "<rule-name-or-directory>"
-cmd.refine.short: "Update a rule bundle using missed violations, false positives and additional requirements"
-cmd.refine.yes: "Update the specified bundle after validation without prompting"
+cmd.refine.short: "Refine a primary bundle by rule name, not by directory"
+cmd.refine.yes: "Update the primary bundle after validation without prompting; does not authorize overwriting a copy"
+cmd.refine.overwrite: "Allow replacing an existing exported copy (requires --yes and --output)"
+cmd.refine.overwrite_requires_output: "refine --overwrite requires both --yes and --output"
 cmd.refine.bad: "Add a file with a missed violation (requires --yes, repeatable)"
 cmd.refine.good: "Add a file with a false positive (requires --yes, repeatable)"
 cmd.refine.spec: "Add requirements and supply new examples if the scope changes (requires --yes)"
@@ -80,7 +81,6 @@ cmd.refine.model: "Model to use for repairs"
 cmd.refine.invalid_options: "--max-repair must be non-negative and --severity must be error, warning, info or hint"
 cmd.refine.confirm: "Use --yes to confirm updating the original bundle when running non-interactively or supplying examples, requirements, purpose or severity"
 cmd.refine.no_changes: "Specify what to change with --bad, --good, --spec, --purpose or --severity"
-cmd.refine.mismatch: "Directory name {{.Name}} does not match rule name {{.ID}}"
 cmd.refine.conflict: "A draft named {{.ID}} already exists. Finish or delete it first."
 cmd.refine.local_only: "{{.Err}}. Use --max-repair 0 for local validation only."
 cmd.refine.updated: "Updated rule bundle: {{.Dir}}"
@@ -162,6 +162,7 @@ cmd.draft.column.valid: "Valid"
 cmd.draft.column.updated: "Updated"
 cmd.draft.column.resume: "Resume"
 cmd.draft.corrupt: "Corrupt"
+cmd.draft.external: "Legacy external draft (back up before deleting)"
 
 # ui
 ui.canceled: "Canceled"
@@ -178,9 +179,10 @@ ui.multiline:
 
 wizard.aborted: "Stopped. Draft saved."
 wizard.resume_new: "Draft saved. Run vicruleforge new {{.ID}} to resume."
-wizard.resume_refine: 'Draft saved. Run vicruleforge refine "{{.Dir}}" to resume.'
+wizard.resume_refine: 'Draft saved. Run vicruleforge refine {{.ID}} to resume.'
 wizard.draft.corrupt: "The draft was corrupt. Renamed it to {{.Backup}} and started over."
-wizard.draft.refine_exists: 'A refinement draft already exists. Run vicruleforge refine "{{.Dir}}" to resume.'
+wizard.draft.refine_exists: 'A refinement draft already exists. Run vicruleforge refine {{.ID}} to resume.'
+wizard.draft.external: "Draft {{.ID}} belongs to a legacy external bundle and cannot be resumed on the primary bundle. Back it up before deleting it."
 wizard.draft.existing: "Existing draft {{.ID}}, updated {{.Time}}:"
 wizard.draft.continue: "Resume this draft"
 wizard.draft.rename: "Start a new draft under a different name"

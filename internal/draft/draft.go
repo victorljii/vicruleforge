@@ -117,6 +117,7 @@ type Entry struct {
 	UpdatedAt      time.Time
 	Corrupt        bool
 	Refining       bool
+	External       bool
 }
 
 // List 按更新时间倒序列出草稿，同一时间保留 ReadDir 的规则名顺序。
@@ -147,7 +148,8 @@ func (s Store) List() ([]Entry, error) {
 			entries = append(entries, Entry{
 				ID: id, Language: d.Language, UpdatedAt: d.UpdatedAt,
 				Invalid: d.Count(ExpectInvalid), Valid: d.Count(ExpectValid),
-				Refining: d.Revision != nil && d.Revision.Dir != "",
+				Refining: d.Revision != nil && d.Revision.Primary,
+				External: d.Revision.External(),
 			})
 		}
 	}

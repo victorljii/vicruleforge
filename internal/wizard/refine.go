@@ -3,7 +3,6 @@ package wizard
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
@@ -13,25 +12,13 @@ import (
 )
 
 // Refine 与 new 共用录入、校验和审阅流程，但永远不会从头生成或接管另一来源的草稿。
-func (w Wizard) Refine(ctx context.Context, dir string) error {
+func (w Wizard) Refine(ctx context.Context, id string) error {
 	ctx = w.withLocale(ctx)
-	dir, err := filepath.Abs(dir)
+	d, err := draft.LoadPrimary(w.BundlesDir, id)
 	if err != nil {
 		return err
 	}
-	b, err := bundle.Load(dir)
-	if err != nil {
-		return err
-	}
-	d, err := draft.ForRefine(dir, b)
-	if err != nil {
-		return err
-	}
-	primary, err := filepath.Abs(filepath.Join(w.BundlesDir, d.ID))
-	if err != nil {
-		return err
-	}
-	d.Revision.Primary = primary == dir
+	dir := d.Revision.Dir
 	w.language, err = w.Languages.Get(d.Language)
 	if err != nil {
 		return err
@@ -44,7 +31,9 @@ func (w Wizard) Refine(ctx context.Context, dir string) error {
 		}
 	case err != nil:
 		return err
-	case old.Revision == nil || old.Revision.Dir != dir && !(old.Revision.Primary && d.Revision.Primary):
+	case old.Revision.External():
+		return i18n.NewError("wizard.draft.external", i18n.Data{"ID": id})
+	case old.Revision == nil || !old.Revision.Primary:
 		return i18n.NewError("wizard.refine.conflict", i18n.Data{"ID": d.ID})
 	default:
 		// 整个便携目录搬迁时，允许同一主包随工具移动，仍校验三份文件的内容。

@@ -743,14 +743,14 @@ func TestResumeRefinementRejectsEmbeddedHeadings(t *testing.T) {
 			if err := b.Save(filepath.Join(e.w.BundlesDir, "example"), false); err != nil {
 				t.Fatal(err)
 			}
-			d, err := draft.ForRefine(filepath.Join(e.w.BundlesDir, "example"), b)
+			d, err := draft.LoadPrimary(e.w.BundlesDir, "example")
 			if err != nil {
 				t.Fatal(err)
 			}
 			d.Spec, d.Purpose, d.Additional = tt.spec, tt.purpose, tt.additional
 			saveDraft(t, e.store, d)
 			before := readFile(t, e.store.Path(d.ID))
-			err = e.w.Refine(t.Context(), d.Revision.Dir)
+			err = e.w.Refine(t.Context(), d.ID)
 			e.ask.done()
 			if err == nil || e.w.Locale.Error(err) != e.w.Locale.T("bundle.spec_heading") {
 				t.Fatalf("应拒绝正文中的二级标题：%v", err)

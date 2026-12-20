@@ -3,11 +3,42 @@ package draft
 import (
 	"crypto/sha256"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/bundle"
 	"github.com/victorljii/vicruleforge/internal/i18n"
+	"github.com/victorljii/vicruleforge/internal/rule"
 )
+
+// LoadPrimary 只从主包目录按 ID 建立迭代基线，不接受用户提供的包路径。
+func LoadPrimary(root, id string) (*Draft, error) {
+	if !rule.ValidID(id) {
+		return nil, i18n.NewError("cmd.invalid_id", i18n.Data{"ID": id})
+	}
+	dir, err := filepath.Abs(filepath.Join(root, id))
+	if err != nil {
+		return nil, err
+	}
+	src, err := bundle.Load(dir)
+	if err != nil {
+		return nil, i18n.Wrap(err, "cmd.bundle.read", i18n.Data{"Dir": dir})
+	}
+	d, err := ForRefine(dir, src)
+	if err != nil {
+		return nil, err
+	}
+	if d.ID != id {
+		return nil, i18n.NewError("cmd.bundle.mismatch", i18n.Data{"Dir": dir, "ID": d.ID})
+	}
+	d.Revision.Primary = true
+	return d, nil
+}
+
+// External 标识旧版直接从项目目录打开的草稿。首次保存前的草稿没有来源目录。
+func (r *Revision) External() bool {
+	return r != nil && r.Dir != "" && !r.Primary
+}
 
 // ForRefine 只从规则包导入，不依赖之前的运行记录。包含模型补充的历史用例也要保留。
 func ForRefine(dir string, b bundle.Bundle) (*Draft, error) {

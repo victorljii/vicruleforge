@@ -16,9 +16,6 @@ import (
 func (w *Wizard) save(d *draft.Draft) error {
 	b := bundle.Bundle{RuleYAML: d.Result.RuleYAML, TestsYAML: d.Result.TestsYAML, Spec: d.Document().Markdown()}
 	dir := filepath.Join(w.BundlesDir, d.ID)
-	if d.Revision != nil && d.Revision.Dir != "" {
-		dir = d.Revision.Dir
-	}
 	if err := w.writeBundle(b, dir, d.Revision); err != nil {
 		return err
 	}

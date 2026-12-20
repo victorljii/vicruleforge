@@ -67,9 +67,10 @@ cmd.new.no_bad: "警告：没有提供违规示例（--bad），规则只能靠�
 cmd.new.no_good: "提示：没有提供合规示例（--good），无法检查规则会不会误报你关心的写法。"
 cmd.new.saved: "已保存规则包：{{.Dir}}"
 
-cmd.rule_target: "<规则名或规则包目录>"
-cmd.refine.short: "根据漏报、误报和补充规范迭代已有规则包"
-cmd.refine.yes: "非交互：验证通过后更新指定的规则包"
+cmd.refine.short: "按规则名迭代主规则包，不接受目录路径"
+cmd.refine.yes: "非交互：验证通过后更新主包，不授权覆盖副本"
+cmd.refine.overwrite: "允许覆盖已导出的同名副本（配合 --yes 和 --output）"
+cmd.refine.overwrite_requires_output: "refine --overwrite 必须同时指定 --yes 和 --output"
 cmd.refine.bad: "追加漏报用例文件（配合 --yes，可重复）"
 cmd.refine.good: "追加误报用例文件（配合 --yes，可重复）"
 cmd.refine.spec: "追加规范，检查范围的变化请同时提供新用例（配合 --yes）"
@@ -80,7 +81,6 @@ cmd.refine.model: "修复模型名"
 cmd.refine.invalid_options: "--max-repair 必须非负，--severity 必须为 error、warning、info 或 hint"
 cmd.refine.confirm: "非交互迭代或传入用例、规范、设计目的、严重级别时，请使用 --yes 确认更新原包"
 cmd.refine.no_changes: "请用 --bad、--good、--spec、--purpose 或 --severity 指定改进内容"
-cmd.refine.mismatch: "目录名 {{.Name}} 和规则名 {{.ID}} 不一致"
 cmd.refine.conflict: "已有同名草稿 {{.ID}}，请先完成或删除草稿"
 cmd.refine.local_only: "{{.Err}}；可用 --max-repair 0 仅在本地验证"
 cmd.refine.updated: "已更新规则包：{{.Dir}}"
@@ -160,6 +160,7 @@ cmd.draft.column.valid: "合规"
 cmd.draft.column.updated: "更新时间"
 cmd.draft.column.resume: "继续命令"
 cmd.draft.corrupt: "已损坏"
+cmd.draft.external: "旧版外部草稿（删除前请备份）"
 
 # ui
 ui.canceled: "已取消"
@@ -174,9 +175,10 @@ ui.multiline:
 
 wizard.aborted: "已中止，草稿已保存"
 wizard.resume_new: "草稿已保存，下次运行 vicruleforge new {{.ID}} 继续。"
-wizard.resume_refine: '草稿已保存，下次运行 vicruleforge refine "{{.Dir}}" 继续。'
+wizard.resume_refine: '草稿已保存，下次运行 vicruleforge refine {{.ID}} 继续。'
 wizard.draft.corrupt: "草稿文件已损坏，已改名为 {{.Backup}}，重新开始。"
-wizard.draft.refine_exists: '已有迭代草稿，请运行 vicruleforge refine "{{.Dir}}" 继续'
+wizard.draft.refine_exists: '已有迭代草稿，请运行 vicruleforge refine {{.ID}} 继续'
+wizard.draft.external: "草稿 {{.ID}} 来自旧版外部规则包，不能在主包上恢复。删除前请先备份草稿。"
 wizard.draft.existing: "已有草稿 {{.ID}}，更新于 {{.Time}}："
 wizard.draft.continue: "继续这份草稿"
 wizard.draft.rename: "换个名字新建"

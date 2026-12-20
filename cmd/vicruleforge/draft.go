@@ -124,6 +124,8 @@ func listDrafts(store draft.Store, out io.Writer, l i18n.Locale) error {
 			action := "new"
 			if e.Refining {
 				action = "refine"
+			} else if e.External {
+				action = l.T("cmd.draft.external")
 			}
 			_, err = fmt.Fprintf(out, "%-*s  %-*s  %*d  %*d  %-*s  %s\n", widths[0], e.ID, widths[1], e.Language,
 				widths[2], e.Invalid, widths[3], e.Valid, widths[4], e.UpdatedAt.Format(timeFormat), action)
