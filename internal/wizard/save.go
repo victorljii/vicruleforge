@@ -45,15 +45,8 @@ func (w *Wizard) writeBundle(b bundle.Bundle, dir string, rev *draft.Revision) e
 	if err != nil {
 		return err
 	}
-	key, err := w.Ask.Choose(w.Locale.T("wizard.save.overwrite", i18n.Data{"Dir": dir}), []ask.Choice{
-		w.choice("cancel", "wizard.save.cancel"),
-		w.choice("overwrite", "wizard.confirm_overwrite"),
-	})
-	if err != nil {
+	if err := ConfirmOverwrite(w.Ask, w.Locale, dir); err != nil {
 		return err
-	}
-	if key != "overwrite" {
-		return ask.ErrCanceled
 	}
 	if rev != nil && rev.Dir != "" {
 		if err := rev.CheckSource(); err != nil {
@@ -61,6 +54,21 @@ func (w *Wizard) writeBundle(b bundle.Bundle, dir string, rev *draft.Revision) e
 		}
 	}
 	return b.Save(dir, true)
+}
+
+// ConfirmOverwrite 为每个实际写入的目录单独确认，默认保留原包。
+func ConfirmOverwrite(prompt ask.Prompter, l i18n.Locale, dir string) error {
+	key, err := prompt.Choose(l.T("wizard.save.overwrite", i18n.Data{"Dir": dir}), []ask.Choice{
+		{Key: "cancel", Label: l.T("wizard.save.cancel")},
+		{Key: "overwrite", Label: l.T("wizard.confirm_overwrite")},
+	})
+	if err != nil {
+		return err
+	}
+	if key != "overwrite" {
+		return ask.ErrCanceled
+	}
+	return nil
 }
 
 func (w *Wizard) extraCopy(b bundle.Bundle, id, primary string) error {

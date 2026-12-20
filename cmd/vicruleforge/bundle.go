@@ -34,10 +34,12 @@ func addBundleCommands(root *cobra.Command, l i18n.Locale) {
 	list := &cobra.Command{Use: "list", Short: l.T("cmd.list.short"), Args: cobra.NoArgs, RunE: listBundles}
 	info := &cobra.Command{Use: "info", Short: l.T("cmd.info.short"), Args: cobra.NoArgs, RunE: showInfo}
 	show := &cobra.Command{Use: "show " + l.T("cmd.rule_name"), Short: l.T("cmd.show.short"), Args: cobra.ExactArgs(1)}
+	var options exportOptions
+	export := options.command(l)
 	del := &cobra.Command{Use: "delete " + l.T("cmd.rule_name"), Short: l.T("cmd.delete.short"), Args: cobra.ExactArgs(1)}
 	var yes bool
 	del.Flags().BoolVar(&yes, "yes", false, l.T("cmd.delete.yes"))
-	for _, c := range []*cobra.Command{show, del} {
+	for _, c := range []*cobra.Command{show, export, del} {
 		c.RunE = func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			if !rule.ValidID(id) {
@@ -59,6 +61,9 @@ func addBundleCommands(root *cobra.Command, l i18n.Locale) {
 			}
 			if meta.ID != id {
 				return i18n.NewError("cmd.bundle.mismatch", i18n.Data{"Dir": dir, "ID": meta.ID})
+			}
+			if cmd == export {
+				return options.exportBundle(cmd, b, id, dir)
 			}
 			if cmd == show {
 				title := locale.T("cmd.show.title", i18n.Data{"Dir": dir})
@@ -89,7 +94,7 @@ func addBundleCommands(root *cobra.Command, l i18n.Locale) {
 			return err
 		}
 	}
-	root.AddCommand(list, info, show, del)
+	root.AddCommand(list, info, show, export, del)
 }
 
 func listBundles(cmd *cobra.Command, _ []string) error {

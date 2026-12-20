@@ -290,17 +290,9 @@ func saveExtraCopy(b bundle.Bundle, id, primary string, o newOptions, stderr io.
 	if o.output == "" {
 		return nil
 	}
-	dir, err := bundle.CopyDir(primary, o.output, id)
-	if err != nil {
+	if err := writeCopy(b, id, primary, o.output, o.overwrite, nil, stderr, l); err != nil {
 		return i18n.Wrap(err, "cmd.copy.failed")
 	}
-	if dir == "" {
-		return nil
-	}
-	if err := b.Save(dir, o.overwrite); err != nil {
-		return i18n.Wrap(err, "cmd.copy.failed")
-	}
-	fmt.Fprintln(stderr, l.T("cmd.copy.saved", i18n.Data{"Dir": dir}))
 	return nil
 }
 

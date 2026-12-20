@@ -267,6 +267,8 @@ func TestCommandLocaleHelp(t *testing.T) {
 		{"new", "--purpose", "--purpose"},
 		{"refine", "--purpose", "--purpose"},
 		{"refine", "refine <rule-name-or-directory>", "refine <规则名或规则包目录>"},
+		{"export", "export <rule-name>", "export <规则名>"},
+		{"export", "--output", "--output"},
 		{"refine", "up to 2 additional", "另有最多 2 轮规则纠错"},
 		{"list", "List rule bundles", "列出正式规则包"},
 		{"show", "show <rule-name>", "show <规则名>"},
