@@ -59,7 +59,7 @@ VicRuleForge uses the first nonempty value in this order: `--locale`, `VICRULEFO
 
 ## How rules are generated
 
-`vicruleforge new <rule-name>` asks for a coding convention and examples, then runs these steps:
+`vicruleforge new <rule-name>` asks for a specification, an optional purpose, and examples, then runs these steps:
 
 1. **Prepare examples.** Wrap snippets in a package, class, or function as needed and check their syntax. You can also supply complete source files.
 2. **Check feasibility.** The model checks whether an abstract syntax tree (AST) can express the convention. It can reject checks that need type information, data flow, or cross-file analysis.
@@ -67,7 +67,9 @@ VicRuleForge uses the first nonempty value in this order: `--locale`, `VICRULEFO
 4. **Validate each case.** A missed violation is a false negative. A match on valid code is a false positive.
 5. **Repair the rule.** The model receives failing cases, syntax trees, and summaries of the last three validation attempts. Test cases stay fixed during repair. If a candidate rule is rejected, the next request includes both the rejection reason and the failing cases from the last scan.
 
-After validation, you can save a self-contained bundle: `rule.yml` holds the rule, `test.yml` holds the examples, and `spec.md` records the convention. Copy the entire bundle to continue working on another machine. Drafts and run logs aren't required.
+After validation, you can save a self-contained bundle: `rule.yml` holds the rule, `test.yml` holds the examples, and `spec.md` records the purpose, original specification, and later additions. Copy the entire bundle to continue working on another machine. Drafts and run logs aren't required.
+
+- The required specification (`--spec`) and any later additions define what to check. The optional purpose (`--purpose`) tells the model why the check matters. It can't replace the specification or expand its scope.
 
 ## Interactive wizard
 
@@ -84,10 +86,11 @@ For Java, try “Do not call `repo.save` directly inside a regular or enhanced `
 The rule name is its ID. Start with a lowercase letter or digit and use only lowercase letters, digits, and hyphens.
 
 1. **Describe the rule.** Press Enter to submit. Use Alt+Enter or Ctrl+J to insert a newline.
-2. **Add at least one invalid case.** Paste code, reference a file, or enter `?ai` to generate examples. Submit one case at a time. Press Enter on an empty input to continue.
-3. **Add valid cases.** Use the same input methods. This step is optional but helps catch false positives.
-4. **Generate the rule.** Follow the progress in the terminal. If generation fails, edit the specification or cases and try again.
-5. **Save the rule bundle.** The primary copy goes to `bundles/<rule-name>/` in your data directory. You can save an extra copy in the current directory or elsewhere. To keep working before saving, choose **Refine the current rule**.
+2. **Explain the purpose (optional).** Press Enter on an empty line to skip it. Supplying `--purpose`, even `--purpose=`, skips this prompt. You can edit the purpose in the review menu.
+3. **Add at least one invalid case.** Paste code, reference a file, or enter `?ai` to generate examples. Submit one case at a time. Press Enter on an empty input to continue.
+4. **Add valid cases.** Use the same input methods. This step is optional but helps catch false positives.
+5. **Generate the rule.** Follow the progress in the terminal. If generation fails, edit the specification, purpose, or cases and try again.
+6. **Save the rule bundle.** The primary copy goes to `bundles/<rule-name>/` in your data directory. You can save an extra copy in the current directory or elsewhere. To keep working before saving, choose **Refine the current rule**.
 
 ### Reference source files
 
@@ -123,8 +126,8 @@ vicruleforge delete no-db-in-loop
 
 `refine` accepts a rule name or a bundle directory. A bare name selects the primary bundle. For another copy, use an absolute path or a relative path starting with `./` or `.\`. **Only the copy you open is updated.** Copies don't sync automatically. Before overwriting or deleting a bundle, VicRuleForge checks that it contains exactly the three expected files.
 
-1. Report a missed violation by adding an invalid case. Report a false positive by adding a valid case. You can append requirements to `spec.md` without replacing the original text.
-2. Choose **Verify and improve the current rule**. VicRuleForge tests the existing rule against all old and new cases before asking the model to repair it. The model can't remove existing cases. Adding text alone won't trigger a rewrite if all cases pass.
+1. Report a missed violation by adding an invalid case. Report a false positive by adding a valid case. You can replace the entire purpose or append requirements one at a time without changing the original specification.
+2. Choose **Verify and improve the current rule**. VicRuleForge tests the existing rule against all old and new cases before asking the model to repair it. The model can't remove existing cases. If you only edit the purpose or append requirements and all cases pass, saving updates `spec.md` without rewriting the rule.
 3. Review changes to the three files, keep editing, or save. If interrupted before saving, repeat the same `refine` command to resume. VicRuleForge won't overwrite a source bundle that changed in the meantime. Each rule name can have only one draft at a time.
 
 By default, `new` and `refine` allow up to three automatic repair rounds for false positives or missed matches. A separate budget of two corrections per run applies to rules rejected for YAML, field, or ast-grep validation errors. `--max-repair 0` disables both. Network errors don't trigger rule corrections.
@@ -136,11 +139,23 @@ For non-interactive refinement, `--yes` confirms that VicRuleForge may update th
 ```sh
 vicruleforge refine no-db-in-loop --bad missed.java --good allowed.java --spec "Also check enhanced for loops" --yes
 vicruleforge refine no-db-in-loop --severity error --max-repair 0 --yes
+vicruleforge refine no-defer-in-loop --purpose "Release resources on each iteration" --yes
+vicruleforge refine no-defer-in-loop --purpose= --yes
 ```
 
 `refine --max-repair 0` runs only local validation, without model repairs or AI suggestions. If validation fails, the original bundle stays intact.
 
 Older standalone YAML files aren't imported automatically. To keep refining an old rule, **copy** the rule and its tests into a dedicated directory as `rule.yml` and `test.yml`, add the original specification as `spec.md`, and run `vicruleforge refine <directory>`.
+
+### `spec.md` format
+
+The file must start with `## Purpose` or `## Specification`. Only the following level-two headings are allowed, in this order. Each must match the entire line exactly, regardless of the interface language:
+
+1. `## Purpose`: Optional. Omit the whole section if the purpose is empty after trimming whitespace.
+2. `## Specification`: Required exactly once. The original specification must contain non-whitespace text.
+3. `## Additional specification`: Omit this section unless there are additions. It must contain at least one list item starting with `- `. Each new requirement adds one item. Indent continuation lines by two spaces.
+
+No line in the purpose, specification, or additions may start with `## `. Legacy plain-text `spec.md` files aren't supported. There's no fallback parser or automatic migration. `list` won't show these bundles as usable primary bundles.
 
 ### Manage drafts
 
@@ -154,6 +169,8 @@ vicruleforge draft delete no-db-in-loop
 `draft list` shows the most recently updated drafts first, including the rule name, language, valid and invalid case counts, and the command to resume (`new` or `refine`). It marks corrupt drafts. `draft delete` asks for confirmation. Enter or Ctrl+C keeps the draft; use `--yes` in scripts to skip confirmation. Neither command requires a model or ast-grep, and neither deletes saved bundles.
 
 To replace a Go draft created by mistake, run `vicruleforge new no-db-in-loop --lang java`, choose **Overwrite the existing draft and start over**, and confirm. **Ctrl+C preserves the old draft until you submit the new specification.** Submitting replaces its specification, cases, and generated results. If you supplied a nonempty `--spec`, confirmation replaces the draft immediately. Starting over defaults to Go unless you pass `--lang`. Non-interactive generation leaves drafts alone.
+
+Resuming uses the draft's specification, purpose, and cases. It doesn't merge new inputs from the command line. If you already entered or skipped the purpose, the wizard won't ask again. Saving a bundle clears the current draft. To resume refinement of a primary bundle, run `vicruleforge refine <rule-name>`.
 
 ### Non-interactive mode
 
@@ -176,6 +193,7 @@ Common `new` options:
 | :--- | :--- | :--- |
 | `--lang` | Target language: `go`, `java`, or `kotlin` | `go` for new rules; the saved language when resuming |
 | `--spec` | The convention to check | Prompt in the wizard |
+| `--purpose` | Why the rule matters | Empty in non-interactive mode; prompt in the wizard |
 | `--bad` | File containing a violation; repeatable | Prompt in the wizard |
 | `--good` | File containing valid code; repeatable | Prompt in the wizard |
 | `--yes` | Skip the wizard, even without `--bad` | Off |
@@ -251,7 +269,9 @@ Generation, refinement, and AI suggestions write to `runs/<rule-name>/<timestamp
 
 ## Data and privacy
 
-VicRuleForge may send the specification, rule, code samples, and failing cases to the provider configured by `base_url` (OpenAI by default). The API key is used only in the request header. Logs and drafts contain code and inherit the data directory's permissions on Windows. Use a private, writable directory. Don't commit or share the entire installation directory. Review `test.yml` and `spec.md` before sharing a bundle.
+For feasibility checks, rule generation, repairs, and AI case suggestions, VicRuleForge sends the original specification and all additions to the provider configured by `base_url` (OpenAI by default). It includes the purpose separately only when nonempty. Requests may also contain the rule, code samples, and failing cases.
+
+The API key is used only in the request header. Logs and drafts contain code and inherit the data directory's permissions on Windows. Use a private, writable directory. Don't commit or share the entire installation directory. Review `test.yml` and `spec.md` before sharing a bundle.
 
 ## Current limitations
 

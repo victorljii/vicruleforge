@@ -13,6 +13,8 @@ import (
 	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
+const exampleSpec = "## Specification\n\n原始规范\n"
+
 func makeExample(t *testing.T, root string) string {
 	t.Helper()
 	dir := filepath.Join(root, "example")
@@ -22,7 +24,7 @@ func makeExample(t *testing.T, root string) string {
 	for name, body := range map[string]string{
 		"rule.yml": "id: example\nlanguage: go\nseverity: warning\nmessage: 不要调用 x\nrule:\n  pattern: x()\n",
 		"test.yml": "id: example\ninvalid:\n  - |\n    package p\n    func f(){ x() }\nvalid: []\n",
-		"spec.md":  "原始规范\n",
+		"spec.md":  exampleSpec,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -49,7 +51,7 @@ func TestBundleCommandsOffline(t *testing.T) {
 	}{
 		{"info", 0, []string{data, "config.yaml", "bundles", "drafts", "runs", "已有规则：1", "草稿：1"}},
 		{"list", 0, []string{"example", "go", "warning"}},
-		{"show example", 0, []string{"原始规范", "x()", dir}},
+		{"show example", 0, []string{exampleSpec, "x()", dir}},
 		{"delete ../example --yes", 1, []string{"规则名"}},
 		{"delete example", 1, []string{"--yes"}},
 		{"delete example --yes", 0, []string{"已删除", "example"}},

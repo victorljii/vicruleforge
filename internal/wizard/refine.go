@@ -70,7 +70,8 @@ func (w Wizard) Refine(ctx context.Context, dir string) error {
 func (w *Wizard) appendSpec(d *draft.Draft) error {
 	text, err := w.Ask.Text(ask.Text{
 		Title: w.Locale.T("wizard.refine.append"), Multiline: true,
-		Hint: w.Locale.T("wizard.refine.hint"),
+		Hint:     w.Locale.T("wizard.refine.hint"),
+		Validate: bundle.ValidateSpecText,
 	})
 	if err != nil || strings.TrimSpace(text) == "" {
 		return err
@@ -81,7 +82,7 @@ func (w *Wizard) appendSpec(d *draft.Draft) error {
 
 // 从 new 的验证结果直接进入迭代，包含模型补充的用例，无需先导出。
 func (w *Wizard) beginRevision(d *draft.Draft) error {
-	b := bundle.Bundle{Spec: d.Spec, RuleYAML: d.Result.RuleYAML, TestsYAML: d.Result.TestsYAML}
+	b := bundle.Bundle{Spec: d.Document().Markdown(), RuleYAML: d.Result.RuleYAML, TestsYAML: d.Result.TestsYAML}
 	next, err := draft.ForRefine("", b)
 	if err != nil {
 		return err
@@ -100,7 +101,7 @@ func (w *Wizard) showChanges(d *draft.Draft) error {
 	for _, f := range []struct{ name, before, after string }{
 		{"rule.yml", old.RuleYAML, d.Result.RuleYAML},
 		{"test.yml", old.TestsYAML, d.Result.TestsYAML},
-		{"spec.md", old.Spec, d.Spec},
+		{"spec.md", old.Spec, d.Document().Markdown()},
 	} {
 		if f.before == f.after {
 			w.line("wizard.refine.unchanged", i18n.Data{"File": f.name})

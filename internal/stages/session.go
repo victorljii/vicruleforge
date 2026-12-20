@@ -79,16 +79,18 @@ type Deps struct {
 }
 
 type Session struct {
-	Spec       string
-	Meta       rule.Meta
-	Triage     TriageResult
-	Cases      []*Case
-	RuleBody   string
-	Rationale  string
-	RepairHint string // 仅用于本次运行最后一次人工引导的修复，不属于规范。
-	Attempts   []Attempt
-	WorkDir    string
-	Warnings   []string
+	Spec         string
+	Purpose      string // 仅提供设计背景，检查范围以 Spec 为准。
+	Meta         rule.Meta
+	Triage       TriageResult
+	Cases        []*Case
+	OriginalYAML string // 迭代时元信息未变的原规则，只用于首次校验。
+	RuleBody     string
+	Rationale    string
+	RepairHint   string // 仅用于本次运行最后一次人工引导的修复，不属于规范。
+	Attempts     []Attempt
+	WorkDir      string
+	Warnings     []string
 }
 
 // AddCase 追加用例，名字形如 user-invalid-1，同来源同期望的用例依次编号。

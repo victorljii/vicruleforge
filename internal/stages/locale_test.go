@@ -12,12 +12,12 @@ import (
 	"github.com/victorljii/vicruleforge/internal/stages"
 )
 
-func TestModelOutputLanguages(t *testing.T) {
+func TestModelContextAndOutputLanguages(t *testing.T) {
 	for _, tc := range []struct {
-		requested, tag, spec, message, explanation, warning string
+		requested, tag, spec, purpose, message, explanation, warning string
 	}{
-		{"", "en", "禁止 defer", "请勿使用 defer", "Matches defer", "Discarded"},
-		{"zh", "zh-CN", "No defer", "Do not use defer", "匹配 defer", "丢弃"},
+		{"", "en", "禁止 defer", "", "请勿使用 defer", "Matches defer", "Discarded"},
+		{"zh", "zh-CN", "No defer\n\n## Additional specification\n\n- Except in tests", "避免延迟释放资源", "Do not use defer", "匹配 defer", "丢弃"},
 	} {
 		t.Run(tc.tag, func(t *testing.T) {
 			t.Parallel()
@@ -32,7 +32,7 @@ func TestModelOutputLanguages(t *testing.T) {
 				Add("repair", fmt.Sprintf(`{"rule_body_yaml":"rule:\n  kind: defer_statement\n","rationale":%q}`, tc.explanation)).
 				Add("suggest", fmt.Sprintf(`{"cases":[{"title":%q,"code":"defer x()"},{"title":"Broken","code":"func f( {"}]}`, tc.explanation))
 			d := &stages.Deps{Lang: golang.New(), LLM: sc, AstGrep: &fakeAstGrep{}}
-			s := &stages.Session{Spec: tc.spec}
+			s := &stages.Session{Spec: tc.spec, Purpose: tc.purpose}
 			if err := stages.Triage(ctx, d, s, stages.Overrides{}); err != nil {
 				t.Fatal(err)
 			}
@@ -55,7 +55,9 @@ func TestModelOutputLanguages(t *testing.T) {
 				s.Triage.Reason != tc.explanation || s.Rationale != tc.explanation {
 				t.Fatalf("triage = %+v, rationale = %q, rule = %s, err = %v", s.Triage, s.Rationale, yml, err)
 			}
-			got, warnings, err := stages.Suggest(ctx, d, stages.SuggestInput{Spec: tc.spec, Expect: stages.ExpectInvalid, Count: 2})
+			got, warnings, err := stages.Suggest(ctx, d, stages.SuggestInput{
+				Spec: tc.spec, Purpose: tc.purpose, Expect: stages.ExpectInvalid, Count: 2,
+			})
 			if err != nil || len(got) != 1 || got[0].Title != tc.explanation || len(warnings) != 1 ||
 				!strings.Contains(warnings[0], tc.warning) || !strings.Contains(warnings[0], "Broken") {
 				t.Errorf("suggestions = %+v, warnings = %v, err = %v", got, warnings, err)
@@ -69,19 +71,39 @@ func TestModelOutputLanguages(t *testing.T) {
 			}
 			for _, req := range sc.Requests {
 				prompt := req.Messages[0].Content
-				if !strings.Contains(prompt, tc.spec) {
-					t.Errorf("%s lost convention %q", req.Stage, tc.spec)
-				}
-				for _, field := range fields[req.Stage] {
-					if !strings.Contains(prompt, field+": in "+tc.tag+",") {
-						t.Errorf("%s: missing %s language %s", req.Stage, field, tc.tag)
-					}
-				}
-				if strings.Contains(prompt, "same language as the convention") != (req.Stage == "triage") {
-					t.Errorf("%s: only message should follow the convention language", req.Stage)
-				}
+				checkConventionPrompt(t, req.Stage, prompt, tc.spec, tc.purpose)
+				checkPromptLanguage(t, req.Stage, prompt, tc.tag, fields[req.Stage])
 			}
 		})
+	}
+}
+
+func checkConventionPrompt(t *testing.T, stage, prompt, spec, purpose string) {
+	t.Helper()
+	if !strings.Contains(prompt, "<convention>\n"+spec+"\n</convention>") {
+		t.Errorf("%s lost convention %q", stage, spec)
+	}
+	const scope = "Use the purpose only as background. The convention defines the scope."
+	if purpose == "" {
+		if strings.Contains(prompt, "<purpose>") || strings.Contains(prompt, "</purpose>") || strings.Contains(prompt, scope) {
+			t.Errorf("%s: unexpected purpose context", stage)
+		}
+		return
+	}
+	if !strings.Contains(prompt, scope+"\n<purpose>\n"+purpose+"\n</purpose>") || strings.Count(prompt, purpose) != 1 {
+		t.Errorf("%s: expected purpose once as separate background: %s", stage, prompt)
+	}
+}
+
+func checkPromptLanguage(t *testing.T, stage, prompt, tag string, fields []string) {
+	t.Helper()
+	for _, field := range fields {
+		if !strings.Contains(prompt, field+": in "+tag+",") {
+			t.Errorf("%s: missing %s language %s", stage, field, tag)
+		}
+	}
+	if strings.Contains(prompt, "same language as the convention") != (stage == "triage") {
+		t.Errorf("%s: only message should follow the convention language", stage)
 	}
 }
 

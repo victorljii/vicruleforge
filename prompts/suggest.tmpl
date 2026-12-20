@@ -1,9 +1,7 @@
 Write {{.Count}} {{if .Invalid}}violating{{else}}compliant{{end}} {{.Lang}} code examples for this coding convention.
 A human will review them, and the accepted ones become test cases for an ast-grep rule.
 
-<convention>
-{{.Spec}}
-</convention>
+{{template "convention.tmpl" .}}
 {{range .Existing}}
 {{if .Invalid}}Confirmed violating example:{{else}}Confirmed compliant example:{{end}}
 ```{{$.Lang}}

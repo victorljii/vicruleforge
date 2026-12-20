@@ -7,9 +7,7 @@ data-flow analysis. A convention is:
   data flow or project knowledge;
 - "unexpressible" when finding violations needs semantics a syntax tree cannot provide.
 
-<convention>
-{{.Spec}}
-</convention>
+{{template "convention.tmpl" .}}
 {{range .Bad}}
 Violating example:
 ```{{$.Lang}}

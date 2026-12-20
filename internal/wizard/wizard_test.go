@@ -11,6 +11,7 @@ import (
 
 	"github.com/victorljii/vicruleforge/internal/ask"
 	"github.com/victorljii/vicruleforge/internal/astgrep/astgreptest"
+	"github.com/victorljii/vicruleforge/internal/bundle"
 	"github.com/victorljii/vicruleforge/internal/draft"
 	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
@@ -200,6 +201,7 @@ func TestDefaultEnglishWizard(t *testing.T) {
 	t.Parallel()
 	e := defaultEnv(t,
 		step{title: "What should this rule check?", reply: "禁止 fmt.Println"},
+		step{title: "Purpose", reply: ""},
 		step{title: "Invalid case #1", reply: ""},
 		step{title: "Invalid case #1", reply: "fmt.Println(1)"},
 		step{title: "Invalid case #2", reply: ""},
@@ -224,7 +226,7 @@ func TestDefaultEnglishWizard(t *testing.T) {
 	if len(e.ask.rejected) != 1 || !strings.Contains(e.ask.rejected[0], "At least one invalid case") {
 		t.Fatalf("validation: %q", e.ask.rejected)
 	}
-	for _, want := range []string{"Added invalid case #1: pasted, 1 line\n", "保留原文", "Spec: 禁止 fmt.Println", "Draft saved", "vicruleforge new no-print"} {
+	for _, want := range []string{"Added invalid case #1: pasted, 1 line\n", "保留原文", "Spec: 禁止 fmt.Println", "Purpose: (not set)", "Draft saved", "vicruleforge new no-print"} {
 		if !strings.Contains(e.out.String(), want) {
 			t.Errorf("missing %q in %s", want, e.out)
 		}
@@ -278,6 +280,7 @@ func TestResumeChineseFromContext(t *testing.T) {
 func TestNewDraftFullFlow(t *testing.T) {
 	e := newEnv(t,
 		step{title: "要检查什么", reply: "禁止 fmt.Println"},
+		step{title: "设计目的", reply: " 统一日志入口\n避免遗漏上下文 "},
 		step{title: "第 1 条违规用例", reply: ""},
 		step{title: "第 1 条违规用例", reply: "@missing.go"},
 		step{title: "第 1 条违规用例", reply: "@bad.go#6"},
@@ -299,26 +302,32 @@ func TestNewDraftFullFlow(t *testing.T) {
 	if len(e.gen.calls) != 1 {
 		t.Fatalf("应当生成一次，实际 %d 次", len(e.gen.calls))
 	}
-	d := e.gen.calls[0]
-	if d.Spec != "禁止 fmt.Println" || d.Severity != "error" || len(d.Cases) != 2 ||
-		d.Cases[0].Source != "bad.go#6" || d.Cases[0].Code != "\tfmt.Println(1)\n" ||
-		d.Cases[1].Source != draft.SourcePaste || d.Cases[1].Expect != draft.ExpectValid {
-		t.Fatalf("draft = %+v", d)
-	}
+	checkNewDraft(t, e.gen.calls[0])
+	const wantDoc = "## Purpose\n\n统一日志入口\n避免遗漏上下文\n\n## Specification\n\n禁止 fmt.Println\n"
 	for _, name := range []string{"rule.yml", "test.yml", "spec.md"} {
 		a := readFile(t, filepath.Join(e.cwd, "bundles", "no-fmt-println", name))
 		b := readFile(t, filepath.Join(e.cwd, "out", "no-fmt-println", name))
-		if a != b || name == "spec.md" && strings.TrimSpace(a) != d.Spec {
+		if a != b || name == "spec.md" && a != wantDoc {
 			t.Fatalf("两份规则包或规范内容不一致：%s", name)
 		}
 	}
 	if e.store.Exists("no-fmt-println") {
 		t.Fatal("保存后应当删除草稿")
 	}
-	for _, want := range []string{"已添加违规用例 #1：bad.go#6，1 行", "已保存规则包", "额外副本"} {
+	for _, want := range []string{"设计目的：统一日志入口 …", "# spec.md\n" + wantDoc, "已添加违规用例 #1：bad.go#6，1 行", "已保存规则包", "额外副本"} {
 		if !strings.Contains(e.out.String(), want) {
 			t.Errorf("输出缺少 %q：\n%s", want, e.out.String())
 		}
+	}
+}
+
+func checkNewDraft(t *testing.T, d draft.Draft) {
+	t.Helper()
+	if d.Spec != "禁止 fmt.Println" || !d.PurposeConfirmed || d.Purpose != "统一日志入口\n避免遗漏上下文" ||
+		d.Severity != "error" || len(d.Cases) != 2 ||
+		d.Cases[0].Source != "bad.go#6" || d.Cases[0].Code != "\tfmt.Println(1)\n" ||
+		d.Cases[1].Source != draft.SourcePaste || d.Cases[1].Expect != draft.ExpectValid {
+		t.Fatalf("draft = %+v", d)
 	}
 }
 
@@ -331,7 +340,7 @@ func saveDraft(t *testing.T, s draft.Store, d *draft.Draft) {
 
 func readyDraft(id string) *draft.Draft {
 	return &draft.Draft{
-		ID: id, Spec: "禁止 fmt.Println", CasesConfirmed: true,
+		ID: id, Spec: "禁止 fmt.Println", PurposeConfirmed: true, CasesConfirmed: true,
 		Cases: []draft.Case{{Expect: draft.ExpectInvalid, Source: draft.SourcePaste, Code: "fmt.Println(1)\n"}},
 	}
 }
@@ -344,21 +353,24 @@ func TestResumeSkipsCompletedSteps(t *testing.T) {
 		step{title: "额外保存", reply: "none"},
 	)
 	saveDraft(t, e.store, readyDraft("r1"))
-	if err := e.run(t, "r1", wizard.Seed{Spec: "被忽略"}); err != nil {
+	if err := e.run(t, "r1", wizard.Seed{PurposeSet: true, Purpose: "被忽略"}); err != nil {
 		t.Fatal(err)
 	}
-	if e.gen.calls[0].Spec != "禁止 fmt.Println" || e.gen.calls[0].Language != "go" {
+	if e.gen.calls[0].Spec != "禁止 fmt.Println" || e.gen.calls[0].Purpose != "" || e.gen.calls[0].Language != "go" {
 		t.Fatalf("spec = %q", e.gen.calls[0].Spec)
 	}
-	if !strings.Contains(e.out.String(), "已忽略") {
+	if !strings.Contains(e.out.String(), "已忽略") || !strings.Contains(e.out.String(), "--purpose") {
 		t.Fatalf("应当提示命令行参数被忽略：\n%s", e.out.String())
 	}
-	readFile(t, filepath.Join(e.cwd, "bundles", "r1", "rule.yml"))
+	if got := readFile(t, filepath.Join(e.cwd, "bundles", "r1", "spec.md")); got != "## Specification\n\n禁止 fmt.Println\n" {
+		t.Fatalf("空设计目的不应生成标题：%q", got)
+	}
 }
 
 func TestResumeKotlinDraft(t *testing.T) {
 	e := newEnv(t,
 		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "设计目的", reply: ""},
 		step{title: "第 1 条违规用例", reply: "for (x in xs) { println(x) }"},
 		step{title: "第 2 条违规用例", reply: ""},
 		step{title: "第 1 条合规用例", reply: ""},
@@ -390,6 +402,7 @@ func TestAnnotatedCasesAndAIEdit(t *testing.T) {
 	} {
 		t.Run(tt.l.ID(), func(t *testing.T) {
 			e := newEnv(t,
+				step{title: "设计目的", reply: ""},
 				step{title: "第 1 条违规用例", reply: tt.bad},
 				step{title: "第 2 条违规用例", reply: ""},
 				step{title: "第 1 条合规用例", reply: "?ai"},
@@ -417,6 +430,7 @@ func TestLanguageConflictKeepsOldDraft(t *testing.T) {
 	e := newEnv(t,
 		step{title: "怎么处理这份草稿", reply: "rename"},
 		step{title: "新的规则名", reply: "fresh"},
+		step{title: "设计目的", reply: ""},
 		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
 	)
 	e.w.Languages = lang.NewRegistry(golang.New(), jvm.NewJava(nil))
@@ -448,6 +462,7 @@ func TestOverwriteDraftCanceledKeepsOriginal(t *testing.T) {
 		{"未提交新规范", []step{
 			{title: "确认覆盖", reply: "overwrite"},
 			{title: "要检查什么", reply: "  "},
+			{title: "要检查什么", reply: "新规范\n## Purpose"},
 			{title: "要检查什么", err: ask.ErrCanceled},
 		}},
 	} {
@@ -471,18 +486,18 @@ func TestOverwriteDraftAfterSpec(t *testing.T) {
 		step{title: "怎么处理这份草稿", reply: "overwrite"},
 		step{title: "确认覆盖", reply: "overwrite"},
 		step{title: "要检查什么", reply: "禁止循环调用 DAO"},
-		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
+		step{title: "设计目的", err: ask.ErrCanceled},
 	)
 	e.w.Languages = lang.NewRegistry(golang.New(), jvm.NewJava(nil))
 	d := readyDraft("dao")
-	d.Severity, d.Result = "warning", &draft.Result{RuleYAML: "old"}
+	d.Purpose, d.Severity, d.Result = "旧目的", "warning", &draft.Result{RuleYAML: "old"}
 	saveDraft(t, e.store, d)
 	if err := e.run(t, d.ID, wizard.Seed{Language: "java"}); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatal(err)
 	}
 	got, err := e.store.Load(d.ID)
 	if err != nil || got.Language != "java" || got.Spec != "禁止循环调用 DAO" || got.Severity != "" ||
-		len(got.Cases) != 0 || got.CasesConfirmed || got.Result != nil {
+		got.Purpose != "" || got.PurposeConfirmed || len(got.Cases) != 0 || got.CasesConfirmed || got.Result != nil {
 		t.Fatalf("应为全新的 Java 草稿：%+v, %v", got, err)
 	}
 }
@@ -494,13 +509,13 @@ func TestOverwriteDraftUsesSeed(t *testing.T) {
 		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
 	)
 	saveDraft(t, e.store, readyDraft("same"))
-	seed := wizard.Seed{Spec: "新规范", Severity: "error", Good: []draft.Case{{Expect: draft.ExpectValid, Code: "ok()"}}}
+	seed := wizard.Seed{Spec: "新规范", Purpose: " 新目的 ", PurposeSet: true, Severity: "error", Good: []draft.Case{{Expect: draft.ExpectValid, Code: "ok()"}}}
 	if err := e.run(t, "same", seed); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatal(err)
 	}
 	got, err := e.store.Load("same")
 	if err != nil || got.Language != "go" || got.Spec != seed.Spec || got.Severity != seed.Severity ||
-		len(got.Cases) != 1 || got.Cases[0] != seed.Good[0] || got.CasesConfirmed {
+		got.Purpose != "新目的" || !got.PurposeConfirmed || len(got.Cases) != 1 || got.Cases[0] != seed.Good[0] || got.CasesConfirmed {
 		t.Fatalf("应只使用本次参数：%+v, %v", got, err)
 	}
 }
@@ -529,6 +544,7 @@ func TestRenameOnExistingDraft(t *testing.T) {
 		step{title: "新的规则名", reply: "Bad Name"},
 		step{title: "新的规则名", reply: "taken"},
 		step{title: "新的规则名", reply: "fresh"},
+		step{title: "设计目的", reply: ""},
 		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
 	)
 	saveDraft(t, e.store, readyDraft("old"))
@@ -632,6 +648,7 @@ func TestGenericErrorRetry(t *testing.T) {
 func TestCancelKeepsFilledSpec(t *testing.T) {
 	e := newEnv(t,
 		step{title: "要检查什么", reply: "禁止 fmt.Println"},
+		step{title: "设计目的", reply: ""},
 		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
 	)
 	err := e.run(t, "c1", wizard.Seed{})
@@ -639,8 +656,109 @@ func TestCancelKeepsFilledSpec(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	got, err := e.store.Load("c1")
-	if err != nil || got.Spec != "禁止 fmt.Println" {
+	if err != nil || got.Spec != "禁止 fmt.Println" || !got.PurposeConfirmed || got.Purpose != "" {
 		t.Fatalf("got = %+v, err = %v", got, err)
+	}
+	e.ask.script = append(e.ask.script,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
+	)
+	if err := e.run(t, "c1", wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(e.out.String(), "设计目的：（未填写）") {
+		t.Fatalf("摘要未显示空设计目的：%s", e.out)
+	}
+}
+
+func TestEditPurposeInvalidatesCachedResultOnlyOnSubmit(t *testing.T) {
+	for _, tt := range []struct {
+		name, reply, want string
+		cancel            bool
+	}{
+		{"替换", " 新目的\n第二行 ", "新目的\n第二行", false},
+		{"清空", "  ", "", false},
+		{"未改变", " 旧目的\n", "旧目的", false},
+		{"中断", "", "旧目的", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t,
+				step{title: "怎么处理这份草稿", reply: "continue"},
+				step{title: "已通过测试", reply: "review"},
+				step{title: "下一步做什么", reply: "purpose", label: "修改设计目的"},
+				step{title: "设计目的", reply: "背景\n## Specification"},
+			)
+			if tt.cancel {
+				e.ask.script = append(e.ask.script, step{title: "设计目的", err: ask.ErrCanceled})
+			} else {
+				e.ask.script = append(e.ask.script, step{title: "设计目的", reply: tt.reply}, step{title: "下一步做什么", reply: "quit"})
+			}
+			d := readyDraft("edit")
+			d.Purpose, d.Result = "旧目的", sampleResult(d.ID, "old")
+			saveDraft(t, e.store, d)
+			if err := e.run(t, d.ID, wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+				t.Fatal(err)
+			}
+			got, err := e.store.Load(d.ID)
+			if err != nil || got.Purpose != tt.want || !got.PurposeConfirmed || got.Spec != d.Spec ||
+				(got.Result != nil) != (tt.want == d.Purpose) || len(e.ask.rejected) != 1 {
+				t.Fatalf("草稿=%+v，拒绝=%q，错误=%v", got, e.ask.rejected, err)
+			}
+		})
+	}
+}
+
+func TestResumeSkippingUnconfirmedPurposeKeepsCachedResult(t *testing.T) {
+	e := newEnv(t,
+		step{title: "怎么处理这份草稿", reply: "continue"},
+		step{title: "设计目的", reply: ""},
+		step{title: "已通过测试", reply: "quit"},
+	)
+	d := readyDraft("cached")
+	d.PurposeConfirmed = false
+	d.Result = sampleResult(d.ID, "old")
+	saveDraft(t, e.store, d)
+	if err := e.run(t, d.ID, wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	got, err := e.store.Load(d.ID)
+	if err != nil || !got.PurposeConfirmed || got.Purpose != "" || got.Result == nil || *got.Result != *d.Result || len(e.gen.calls) != 0 {
+		t.Fatalf("跳过设计目的应保存确认状态并保留缓存：%+v, %v", got, err)
+	}
+}
+
+func TestResumeRefinementRejectsEmbeddedHeadings(t *testing.T) {
+	for _, tt := range []struct {
+		name, spec, purpose string
+		additional          []string
+	}{
+		{"旧版补充规范", "旧规范\n\n## 补充规范\n\n- 新增约定", "", nil},
+		{"设计目的", "旧规范", "背景\n## Specification", nil},
+		{"补充项", "旧规范", "", []string{"第一条", "第二条\n## Purpose"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, step{title: "继续迭代", reply: "continue"})
+			old := sampleResult("example", "原规则")
+			b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "## Specification\n\n旧规范\n"}
+			if err := b.Save(filepath.Join(e.w.BundlesDir, "example"), false); err != nil {
+				t.Fatal(err)
+			}
+			d, err := draft.ForRefine(filepath.Join(e.w.BundlesDir, "example"), b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Spec, d.Purpose, d.Additional = tt.spec, tt.purpose, tt.additional
+			saveDraft(t, e.store, d)
+			before := readFile(t, e.store.Path(d.ID))
+			err = e.w.Refine(t.Context(), d.Revision.Dir)
+			e.ask.done()
+			if err == nil || e.w.Locale.Error(err) != e.w.Locale.T("bundle.spec_heading") {
+				t.Fatalf("应拒绝正文中的二级标题：%v", err)
+			}
+			if len(e.gen.calls) != 0 || readFile(t, e.store.Path(d.ID)) != before {
+				t.Fatal("不应生成规则或改动原草稿")
+			}
+		})
 	}
 }
 
@@ -659,7 +777,7 @@ func TestSaveAsksBeforeOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := sampleResult(d.ID, "old")
-	for name, text := range map[string]string{"rule.yml": old.RuleYAML, "test.yml": old.TestsYAML, "spec.md": "old"} {
+	for name, text := range map[string]string{"rule.yml": old.RuleYAML, "test.yml": old.TestsYAML, "spec.md": "## Specification\n\nold\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -742,10 +860,41 @@ func TestSeedSkipsQuestions(t *testing.T) {
 		step{title: "下一步做什么", reply: "quit"},
 	)
 	seed := wizard.Seed{
-		Spec: "禁止 fmt.Println",
-		Bad:  []draft.Case{{Expect: draft.ExpectInvalid, Source: "bad.go", Code: "fmt.Println(1)\n"}},
+		Spec: "禁止 fmt.Println", PurposeSet: true,
+		Bad: []draft.Case{{Expect: draft.ExpectInvalid, Source: "bad.go", Code: "fmt.Println(1)\n"}},
 	}
 	if err := e.run(t, "s1", seed); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatalf("err = %v", err)
+	}
+	if got, err := e.store.Load("s1"); err != nil || !got.PurposeConfirmed || got.Purpose != "" {
+		t.Fatalf("显式空目的应视为已确认：%+v, %v", got, err)
+	}
+}
+
+func TestSeedPurposeStillRequiresSpec(t *testing.T) {
+	e := newEnv(t,
+		step{title: "要检查什么", reply: "   "},
+		step{title: "要检查什么", reply: "规范\n## Purpose"},
+		step{title: "要检查什么", reply: "原始规范"},
+		step{title: "第 1 条违规用例", err: ask.ErrCanceled},
+	)
+	if err := e.run(t, "seed", wizard.Seed{PurposeSet: true, Purpose: "背景"}); !errors.Is(err, wizard.ErrAborted) {
+		t.Fatal(err)
+	}
+	got, err := e.store.Load("seed")
+	if err != nil || got.Spec != "原始规范" || got.Purpose != "背景" || !got.PurposeConfirmed || len(e.ask.rejected) != 2 {
+		t.Fatalf("草稿=%+v，拒绝=%q，错误=%v", got, e.ask.rejected, err)
+	}
+}
+
+func TestSeedRejectsHeadingsBeforeSave(t *testing.T) {
+	for _, seed := range []wizard.Seed{
+		{Spec: "规范\n## Purpose"},
+		{Spec: "规范", PurposeSet: true, Purpose: "## Specification"},
+	} {
+		e := newEnv(t)
+		if err := e.run(t, "invalid", seed); err == nil || !strings.Contains(e.w.Locale.Error(err), "## ") || e.store.Exists("invalid") {
+			t.Fatalf("非法参数不应写入草稿：%+v, %v", seed, err)
+		}
 	}
 }

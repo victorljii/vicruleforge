@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/victorljii/vicruleforge/internal/bundle"
 	"github.com/victorljii/vicruleforge/internal/draft"
 	"github.com/victorljii/vicruleforge/internal/i18n"
 )
@@ -57,6 +59,37 @@ func TestLoadMissing(t *testing.T) {
 	}
 	if s.Exists("nope") {
 		t.Fatal("Exists 应当为 false")
+	}
+}
+
+func TestAppendSpecKeepsOriginal(t *testing.T) {
+	d := sample()
+	original := d.Spec
+	d.AppendSpec("第一条\n第二行")
+	d.AppendSpec("  ")
+	d.AppendSpec("第二条")
+	if d.Spec != original || !slices.Equal(d.Additional, []string{"第一条\n第二行", "第二条"}) {
+		t.Fatalf("补充规范改写了原文：%q", d.Spec)
+	}
+}
+
+func TestRefinePurposeRoundTrip(t *testing.T) {
+	const text = "## Purpose\n\n说明\n\n## Specification\n\n原文\n\n## Additional specification\n\n- 补充\n  续行\n"
+	d, err := draft.ForRefine("", bundle.Bundle{
+		RuleYAML:  "id: demo\nlanguage: go\nseverity: warning\nmessage: x\nrule:\n  pattern: x()\n",
+		TestsYAML: "id: demo\ninvalid: [x()]\n", Spec: text,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := draft.Store{Dir: t.TempDir()}
+	if err := store.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load("demo")
+	if err != nil || !got.PurposeConfirmed || got.Purpose != "说明" || got.Spec != "原文" ||
+		got.Document().Markdown() != text || got.Document().Convention() != "原文\n\n## Additional specification\n\n- 补充\n  续行" {
+		t.Fatalf("恢复草稿：%+v，错误：%v", got, err)
 	}
 }
 

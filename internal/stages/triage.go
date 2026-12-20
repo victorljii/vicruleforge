@@ -38,11 +38,12 @@ func (e *UnexpressibleError) Localize(l i18n.Locale) string {
 
 func Triage(ctx context.Context, d *Deps, s *Session, o Overrides) error {
 	prompt, err := prompts.Render("triage.tmpl", map[string]any{
-		"Locale": i18n.From(ctx).Tag(),
-		"Lang":   d.Lang.ID(),
-		"Spec":   s.Spec,
-		"Bad":    s.Codes(ExpectInvalid, OriginUser),
-		"Good":   s.Codes(ExpectValid, OriginUser),
+		"Locale":  i18n.From(ctx).Tag(),
+		"Lang":    d.Lang.ID(),
+		"Spec":    s.Spec,
+		"Purpose": strings.TrimSpace(s.Purpose),
+		"Bad":     s.Codes(ExpectInvalid, OriginUser),
+		"Good":    s.Codes(ExpectValid, OriginUser),
 	})
 	if err != nil {
 		return err

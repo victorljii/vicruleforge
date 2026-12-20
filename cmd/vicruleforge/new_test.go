@@ -30,6 +30,23 @@ var cannedByStage = map[string]string{
 	"suggest": `{"cases":[{"title":"循环里","code":"for {\n\tdefer x()\n}"},{"title":"坏的","code":"func ( {"}]}`,
 }
 
+func checkPurposeLog(t *testing.T, path, purpose, convention string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry llmRecord
+	if err := json.Unmarshal(data, &entry); err != nil || len(entry.Request.Messages) == 0 {
+		t.Fatalf("无效模型请求 %s: %v", path, err)
+	}
+	prompt := entry.Request.Messages[0].Content
+	if !strings.Contains(prompt, "<purpose>\n"+purpose+"\n</purpose>") ||
+		!strings.Contains(prompt, "<convention>\n"+convention+"\n</convention>") {
+		t.Fatalf("%s 中目的与规范未正确分离：%s", path, prompt)
+	}
+}
+
 func TestForgeSuggestWritesRunLog(t *testing.T) {
 	srv := fakeModel(t)
 	defer srv.Close()
@@ -40,7 +57,7 @@ func TestForgeSuggestWritesRunLog(t *testing.T) {
 		ag:  &astgrep.Runner{}, runsDir: runs, stderr: &errb,
 	}
 	sugs, err := f.suggest(context.Background(), golang.New(), wizard.SuggestRequest{
-		ID: "example", Spec: "for 循环里禁止 defer", Expect: draft.ExpectInvalid,
+		ID: "example", Spec: "for 循环里禁止 defer", Purpose: "避免资源累积", Expect: draft.ExpectInvalid,
 		Existing: []draft.Case{{Expect: draft.ExpectValid, Code: "x()\n"}},
 	})
 	if err != nil {
@@ -56,6 +73,7 @@ func TestForgeSuggestWritesRunLog(t *testing.T) {
 	if len(logs) != 1 {
 		t.Fatalf("运行记录里应当有一条 llm-suggest，实际 %v", logs)
 	}
+	checkPurposeLog(t, logs[0], "避免资源累积", "for 循环里禁止 defer")
 }
 
 func fakeModel(t *testing.T) *httptest.Server {
@@ -119,6 +137,10 @@ func TestNewJVMLanguages(t *testing.T) {
 				!strings.Contains(out.String(), tt.bad) || !strings.Contains(errb.String(), "校验通过：2 条") {
 				t.Fatalf("退出码 %d：%s\n%s", code, out.String(), errb.String())
 			}
+			spec, err := os.ReadFile(filepath.Join(bundlesDir(dir), "loop-call", "spec.md"))
+			if err != nil || string(spec) != "## Specification\n\n禁止循环内调用方法\n" {
+				t.Fatalf("未填写目的时只应写入规范：%q，%v", spec, err)
+			}
 		})
 	}
 }
@@ -145,7 +167,7 @@ func TestNewEndToEnd(t *testing.T) {
 
 	var out, errb bytes.Buffer
 	extra := t.TempDir()
-	args := []string{"new", "no-defer-in-loop", "--spec", "for 循环里禁止 defer", "--bad", bad, "--output", extra}
+	args := []string{"new", "no-defer-in-loop", "--spec", "for 循环里禁止 defer", "--bad", bad, "--output", extra, "--purpose", "避免资源累积"}
 	code := run(args, &out, &errb)
 	if code != 0 {
 		t.Fatalf("退出码 = %d\nstderr:\n%s", code, errb.String())
@@ -170,6 +192,22 @@ func TestNewEndToEnd(t *testing.T) {
 		rule.ID != args[1] || tests.ID != args[1] || rule.Message != "不要在 for 循环里直接 defer" {
 		t.Fatalf("英文界面下 stdout 仍应包含原文规则和用例 YAML：%s", &out)
 	}
+	checkNewBundleCopies(t, dataDir, extra, args[3])
+	checkNewRunLogs(t, dataDir, apiKey, args[3])
+	errb.Reset()
+	if run(append(args, "--yes"), &out, &errb) != exitError || !strings.Contains(errb.String(), "--overwrite") {
+		t.Fatalf("--yes 不能授权覆盖已有包：%s", &errb)
+	}
+	errb.Reset()
+	if run(append(args, "--overwrite", "--locale", "zh-CN"), &out, &errb) != exitOK ||
+		!strings.Contains(errb.String(), "没有提供合规示例") {
+		t.Fatalf("显式授权更新：%s", &errb)
+	}
+}
+
+func checkNewBundleCopies(t *testing.T, dataDir, extra, spec string) {
+	t.Helper()
+	wantDoc := "## Purpose\n\n避免资源累积\n\n## Specification\n\n" + spec + "\n"
 	for _, name := range []string{"rule.yml", "test.yml", "spec.md"} {
 		mainFile := filepath.Join(dataDir, "bundles", "no-defer-in-loop", name)
 		a, err := os.ReadFile(mainFile)
@@ -177,10 +215,14 @@ func TestNewEndToEnd(t *testing.T) {
 			t.Fatalf("主副本 %s: %v", name, err)
 		}
 		b, err := os.ReadFile(filepath.Join(extra, "no-defer-in-loop", name))
-		if err != nil || !bytes.Equal(a, b) || (name == "spec.md" && strings.TrimSpace(string(a)) != args[3]) {
+		if err != nil || !bytes.Equal(a, b) || (name == "spec.md" && string(a) != wantDoc) {
 			t.Fatalf("额外副本或规范不一致 %s: %v", name, err)
 		}
 	}
+}
+
+func checkNewRunLogs(t *testing.T, dataDir, apiKey, spec string) {
+	t.Helper()
 	runs, _ := filepath.Glob(filepath.Join(dataDir, "runs", "no-defer-in-loop", "*-new", "*-result.json"))
 	if len(runs) != 1 {
 		t.Fatalf("运行记录里应当有一个 result 文件，实际 %v", runs)
@@ -190,6 +232,7 @@ func TestNewEndToEnd(t *testing.T) {
 	if len(llmLogs) < 1 {
 		t.Fatalf("运行目录里应当有 llm-triage 记录，实际 %v", llmLogs)
 	}
+	checkPurposeLog(t, llmLogs[0], "避免资源累积", spec)
 	agLogs, _ := filepath.Glob(filepath.Join(runDir, "*-astgrep.json"))
 	if len(agLogs) < 1 {
 		t.Fatalf("运行目录里应当有 astgrep 记录，实际 %v", agLogs)
@@ -210,15 +253,6 @@ func TestNewEndToEnd(t *testing.T) {
 			t.Errorf("运行记录 %s 不应包含 API 密钥", e.Name())
 		}
 	}
-	errb.Reset()
-	if run(append(args, "--yes"), &out, &errb) != exitError || !strings.Contains(errb.String(), "--overwrite") {
-		t.Fatalf("--yes 不能授权覆盖已有包：%s", &errb)
-	}
-	errb.Reset()
-	if run(append(args, "--overwrite", "--locale", "zh-CN"), &out, &errb) != exitOK ||
-		!strings.Contains(errb.String(), "没有提供合规示例") {
-		t.Fatalf("显式授权更新：%s", &errb)
-	}
 }
 
 func TestCommandLocaleHelp(t *testing.T) {
@@ -230,6 +264,8 @@ func TestCommandLocaleHelp(t *testing.T) {
 	}{
 		{"new", "new <rule-name>", "new <规则名>"},
 		{"new", "Target language", "目标语言"},
+		{"new", "--purpose", "--purpose"},
+		{"refine", "--purpose", "--purpose"},
 		{"refine", "refine <rule-name-or-directory>", "refine <规则名或规则包目录>"},
 		{"refine", "up to 2 additional", "另有最多 2 轮规则纠错"},
 		{"list", "List rule bundles", "列出正式规则包"},
@@ -277,6 +313,13 @@ func TestNewArgumentErrors(t *testing.T) {
 		{[]string{"new", "x", "--max-repair", "-1"}, "--max-repair 必须非负"},
 		{[]string{"new", "Bad Name"}, "规则名"},
 		{[]string{"new", "x", "--yes"}, "--yes 需要同时给出 --spec"},
+		{[]string{"new", "x", "--purpose", "目的", "--yes"}, "--yes 需要同时给出 --spec"},
+		{[]string{"new", "x", "--spec", "规则\n## Purpose\n注入", "--yes"}, "## "},
+		{[]string{"new", "x", "--spec", "规范", "--purpose", "目的\n## Notes", "--yes"}, "## "},
+		{[]string{"new", "x", "--spec", "规范", "--purpose", "目的\n## "}, "## "},
+		{[]string{"refine", "x", "--spec", "## 新要求", "--yes"}, "## "},
+		{[]string{"refine", "x", "--spec", "新要求\r\n## ", "--yes"}, "## "},
+		{[]string{"refine", "x", "--purpose", "## 目的", "--yes"}, "## "},
 		{[]string{"new", "x", "--severity", "fatal"}, "--severity"},
 		{[]string{"new", "x", "--lang", "swift"}, "不支持的语言"},
 		{[]string{"new", "x"}, "交互向导"},

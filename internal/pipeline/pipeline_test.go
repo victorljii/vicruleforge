@@ -61,9 +61,16 @@ func TestRunRepairsUntilPass(t *testing.T) {
 	sc := llm.NewScripted().Add("triage", triageOut).Add("synthesize", tooBroad).Add("repair", fixed)
 	var progress bytes.Buffer
 	zh, _ := i18n.Match("zh-CN")
-	res, err := newPipeline(t, sc, &progress).Run(i18n.With(t.Context(), zh), input(3))
+	in := input(3)
+	in.Purpose = "避免资源累积到函数返回才释放"
+	res, err := newPipeline(t, sc, &progress).Run(i18n.With(t.Context(), zh), in)
 	if err != nil {
 		t.Fatalf("%v\n进度：\n%s", err, progress.String())
+	}
+	for _, req := range sc.Requests {
+		if !strings.Contains(req.Messages[0].Content, "<purpose>\n"+in.Purpose+"\n</purpose>") {
+			t.Errorf("%s 未收到设计目的", req.Stage)
+		}
 	}
 	if res.RuleID != "no-defer-in-loop" || res.Repairs != 1 {
 		t.Fatalf("res = %+v", res)

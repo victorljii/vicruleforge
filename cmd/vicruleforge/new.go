@@ -33,16 +33,32 @@ import (
 var stdinIsTerminal = func() bool { return tui.IsTerminal(os.Stdin) }
 
 type newOptions struct {
-	language  string
-	spec      string
-	bad       []string
-	good      []string
-	yes       bool
-	severity  string
-	model     string
-	maxRepair int
-	output    string
-	overwrite bool
+	language   string
+	spec       string
+	purpose    string
+	purposeSet bool
+	bad        []string
+	good       []string
+	yes        bool
+	severity   string
+	model      string
+	maxRepair  int
+	output     string
+	overwrite  bool
+}
+
+func (o *newOptions) prepareSpec(cmd *cobra.Command) error {
+	// 显式传入空值表示新建时跳过、迭代时清除；省略参数则沿用原值。
+	o.purposeSet = cmd.Flags().Changed("purpose")
+	if err := bundle.ValidateSpecText(o.spec); err != nil {
+		return err
+	}
+	if err := bundle.ValidateSpecText(o.purpose); err != nil {
+		return err
+	}
+	o.purpose = strings.TrimSpace(o.purpose)
+	o.spec = strings.TrimSpace(o.spec)
+	return nil
 }
 
 func newNewCmd(stdout, stderr io.Writer, l i18n.Locale) *cobra.Command {
@@ -52,12 +68,16 @@ func newNewCmd(stdout, stderr io.Writer, l i18n.Locale) *cobra.Command {
 		Short: l.T("cmd.new.short"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := o.prepareSpec(cmd); err != nil {
+				return err
+			}
 			return runNew(cmd.Context(), args[0], o, stdout, stderr)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.language, "lang", "", l.T("cmd.new.lang"))
 	f.StringVar(&o.spec, "spec", "", l.T("cmd.new.spec"))
+	f.StringVar(&o.purpose, "purpose", "", l.T("cmd.new.purpose"))
 	f.StringArrayVar(&o.bad, "bad", nil, l.T("cmd.new.bad"))
 	f.StringArrayVar(&o.good, "good", nil, l.T("cmd.new.good"))
 	f.BoolVar(&o.yes, "yes", false, l.T("cmd.new.yes"))
@@ -142,18 +162,20 @@ func runNew(ctx context.Context, id string, o newOptions, stdout, stderr io.Writ
 
 	if !interactive {
 		return runOnce(ctx, f, l, pipeline.Input{
-			Spec: o.spec, Bad: codes(bad), Good: codes(good),
+			Spec: o.spec, Purpose: o.purpose, Bad: codes(bad), Good: codes(good),
 			Overrides: stages.Overrides{RuleID: id, Severity: o.severity},
 			MaxRepair: o.maxRepair,
 		}, bundlesDir(layout.Dir), o, stdout, stderr)
 	}
 	w := interactiveWizard(f, languages, layout.Dir, cwd, o, stderr, locale)
 	return w.Run(ctx, id, wizard.Seed{
-		Language: o.language,
-		Spec:     strings.TrimSpace(o.spec),
-		Severity: o.severity,
-		Bad:      seedCases(cwd, draft.ExpectInvalid, bad),
-		Good:     seedCases(cwd, draft.ExpectValid, good),
+		Language:   o.language,
+		Spec:       o.spec,
+		Purpose:    o.purpose,
+		PurposeSet: o.purposeSet,
+		Severity:   o.severity,
+		Bad:        seedCases(cwd, draft.ExpectInvalid, bad),
+		Good:       seedCases(cwd, draft.ExpectValid, good),
 	})
 }
 
@@ -214,7 +236,8 @@ func (f *forge) generate(ctx context.Context, l lang.Language, d draft.Draft, li
 		}
 	}
 	res, err := f.run(ctx, l, pipeline.Input{
-		Spec: d.Spec, Bad: d.Codes(draft.ExpectInvalid), Good: d.Codes(draft.ExpectValid),
+		Spec: d.Document().Convention(), Purpose: d.Purpose,
+		Bad: d.Codes(draft.ExpectInvalid), Good: d.Codes(draft.ExpectValid),
 		Overrides: stages.Overrides{RuleID: d.ID, Severity: d.Severity},
 		MaxRepair: limit,
 	}, original)
@@ -246,7 +269,8 @@ func runOnce(ctx context.Context, f *forge, l lang.Language, in pipeline.Input, 
 	if err != nil {
 		return err
 	}
-	b := bundle.Bundle{RuleYAML: res.RuleYAML, TestsYAML: res.TestsYAML, Spec: in.Spec}
+	doc := bundle.SpecDocument{Spec: in.Spec, Purpose: in.Purpose}
+	b := bundle.Bundle{RuleYAML: res.RuleYAML, TestsYAML: res.TestsYAML, Spec: doc.Markdown()}
 	dir := filepath.Join(root, res.RuleID)
 	if err := b.Save(dir, o.overwrite); err != nil {
 		return err
@@ -325,7 +349,8 @@ func (f *forge) suggest(ctx context.Context, l lang.Language, req wizard.Suggest
 		existing = append(existing, stages.Example{Expect: stages.Expect(c.Expect), Code: c.Code})
 	}
 	sugs, warnings, err := stages.Suggest(ctx, &stages.Deps{LLM: client, Lang: l}, stages.SuggestInput{
-		Spec: req.Spec, Expect: stages.Expect(req.Expect), Existing: existing, Hint: req.Hint, Count: suggestBatch,
+		Spec: req.Spec, Purpose: req.Purpose, Expect: stages.Expect(req.Expect),
+		Existing: existing, Hint: req.Hint, Count: suggestBatch,
 	})
 	if err != nil {
 		return nil, err

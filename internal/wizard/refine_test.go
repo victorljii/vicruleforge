@@ -23,7 +23,7 @@ func TestRefinePassesLocaleToGenerator(t *testing.T) {
 	)
 	dir := filepath.Join(e.w.BundlesDir, "example")
 	old := sampleResult("example", "original")
-	b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "Avoid x()"}
+	b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "## Specification\n\nAvoid x()\n"}
 	if err := b.Save(dir, false); err != nil {
 		t.Fatal(err)
 	}
@@ -42,13 +42,16 @@ func TestRefinePassesLocaleToGenerator(t *testing.T) {
 
 func TestRefinementResumePreservesOriginal(t *testing.T) {
 	e := newEnv(t,
+		step{title: "下一步做什么", reply: "purpose", label: "修改设计目的"},
+		step{title: "设计目的", reply: "新目的"},
 		step{title: "下一步做什么", reply: "spec"},
+		step{title: "补充规范", reply: "错误\n## Purpose"},
 		step{title: "补充规范", reply: "新增约定"},
 		step{title: "下一步做什么", reply: "quit"},
 	)
 	dir := filepath.Join(e.w.BundlesDir, "example")
 	old := sampleResult("example", "原规则")
-	b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "旧规范"}
+	b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "## Purpose\n\n旧目的\n\n## Specification\n\n旧规范\n"}
 	if err := b.Save(dir, false); err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +77,8 @@ func TestRefinementResumePreservesOriginal(t *testing.T) {
 	dir = filepath.Join(moved, "example")
 	e.ask.script = append(e.ask.script,
 		step{title: "继续迭代", reply: "continue"},
+		step{title: "下一步做什么", reply: "spec"},
+		step{title: "补充规范", reply: "第二条\n续行"},
 		step{title: "下一步做什么", reply: "generate"},
 		step{title: "已通过测试", reply: "diff"},
 		step{title: "已通过测试", reply: "save"},
@@ -84,16 +89,17 @@ func TestRefinementResumePreservesOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ask.done()
-	if !strings.Contains(e.out.String(), "+新增约定") || !strings.Contains(e.out.String(), "-message: 原规则") {
-		t.Fatalf("缺少规则或规范差异：%s", e.out)
+	for _, want := range []string{"-旧目的", "+新目的", "+## Additional specification", "+- 新增约定", "+- 第二条\n+  续行", "-message: 原规则"} {
+		if !strings.Contains(e.out.String(), want) {
+			t.Fatalf("差异缺少 %q：%s", want, e.out)
+		}
 	}
-	if len(e.gen.calls) != 1 || len(e.gen.calls[0].Cases) != 1 || e.store.Exists("example") {
+	if len(e.gen.calls) != 1 || len(e.gen.calls[0].Cases) != 1 || e.store.Exists("example") || len(e.ask.rejected) != 1 {
 		t.Fatalf("历史用例应保留，草稿应清理：%+v", e.gen.calls)
 	}
-	for _, text := range []string{"旧规范", "新增约定"} {
-		if !strings.Contains(readFile(t, filepath.Join(dir, "spec.md")), text) {
-			t.Fatalf("缺少 %s", text)
-		}
+	const want = "## Purpose\n\n新目的\n\n## Specification\n\n旧规范\n\n## Additional specification\n\n- 新增约定\n- 第二条\n  续行\n"
+	if got := readFile(t, filepath.Join(dir, "spec.md")); got != want || !strings.Contains(e.out.String(), "# spec.md\n"+want) {
+		t.Fatalf("预览或保存的规范不正确：%q\n%s", got, e.out)
 	}
 }
 
@@ -108,13 +114,15 @@ func TestNewRefineIncludesGeneratedCases(t *testing.T) {
 		step{title: "已通过测试", reply: "quit"},
 	)
 	d := readyDraft("example")
+	d.Purpose = "保留目的"
 	d.Result = sampleResult(d.ID, "existing")
 	saveDraft(t, e.store, d)
 	if err := e.run(t, d.ID, wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatal(err)
 	}
 	in := e.gen.calls[0]
-	if in.Revision == nil || in.Revision.LockedCases != 1 || len(in.Cases) != 2 ||
+	if in.Spec != d.Spec || in.Purpose != d.Purpose || !in.PurposeConfirmed ||
+		in.Revision == nil || in.Revision.LockedCases != 1 || len(in.Cases) != 2 ||
 		!strings.Contains(in.Cases[0].Code, "x()") || !strings.Contains(in.Cases[1].Code, "y()") {
 		t.Fatalf("应以验证后的用例为基线：%+v", in)
 	}
@@ -124,20 +132,21 @@ func TestRefinementRejectsChangedSource(t *testing.T) {
 	e := newEnv(t, step{title: "下一步做什么", reply: "quit"})
 	dir := filepath.Join(t.TempDir(), "external")
 	old := sampleResult("example", "原规则")
-	b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "旧规范"}
+	b := bundle.Bundle{RuleYAML: old.RuleYAML, TestsYAML: old.TestsYAML, Spec: "## Specification\n\n旧规范\n"}
 	if err := b.Save(dir, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.w.Refine(t.Context(), dir); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte("外部修改"), 0o600); err != nil {
+	const changed = "## Specification\n\n外部修改\n"
+	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte(changed), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.w.Refine(t.Context(), dir); err == nil || !strings.Contains(e.w.Locale.Error(err), "已变化") {
 		t.Fatalf("原包被外部修改后必须停止：%v", err)
 	}
-	if readFile(t, filepath.Join(dir, "spec.md")) != "外部修改" {
+	if readFile(t, filepath.Join(dir, "spec.md")) != changed {
 		t.Fatal("覆盖了外部修改")
 	}
 }

@@ -38,8 +38,10 @@ You can also use [environment variables](./docs/usage.en.md#configuration).
 Create the `no-defer-in-loop` rule:
 
 ```sh
-vicruleforge new no-defer-in-loop -o . --lang go
+vicruleforge new no-defer-in-loop -o . --lang go --purpose "Avoid holding resources until the function returns"
 ```
+
+The required specification defines what to check. The optional `--purpose` tells the model why the check matters. If you omit it, the wizard asks for the purpose after the specification. Press Enter on an empty line to skip it.
 
 1. Specification
    ```text
@@ -61,7 +63,9 @@ vicruleforge new no-defer-in-loop -o . --lang go
    ```
 4. Choose **Generate the rule**. Once validation passes, choose **Save the rule bundle**.
 
-`-o .` saves an extra copy in `./no-defer-in-loop/`. It contains the rule (`rule.yml`), the test cases (`test.yml`), and the original specification (`spec.md`). To scan a project, run:
+`-o .` saves an extra copy in `./no-defer-in-loop/`. It contains the rule (`rule.yml`), the test cases (`test.yml`), and the purpose, original specification, and later additions (`spec.md`). Legacy plain-text `spec.md` files are no longer supported. [See the file format](./docs/usage.en.md#specmd-format).
+
+To scan a project, run:
 
 ```sh
 ast-grep scan -r ./no-defer-in-loop/rule.yml /path/to/project
@@ -74,6 +78,8 @@ vicruleforge refine no-defer-in-loop
 ```
 
 Add false positives as **valid cases** and missed violations as **invalid cases**. VicRuleForge can then revise the rule. To update the copy used in the scan above, run `vicruleforge refine ./no-defer-in-loop` instead.
+
+In the wizard, you can edit the purpose or add requirements one at a time. In non-interactive mode, use `vicruleforge refine no-defer-in-loop --purpose "Release resources on each iteration" --yes` to replace the purpose or `--purpose=` to clear it. `--spec` appends one requirement without changing the original specification.
 
 ## Contributing
 

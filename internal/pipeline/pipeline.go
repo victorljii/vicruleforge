@@ -16,6 +16,7 @@ import (
 
 type Input struct {
 	Spec      string
+	Purpose   string `json:",omitempty"`
 	Bad       []string
 	Good      []string
 	Overrides stages.Overrides
@@ -86,7 +87,7 @@ func (p *Pipeline) run(ctx context.Context, in Input, original *string) (res *Re
 		return nil, err
 	}
 	defer os.RemoveAll(work)
-	s := &stages.Session{Spec: in.Spec, WorkDir: work}
+	s := &stages.Session{Spec: in.Spec, Purpose: in.Purpose, WorkDir: work}
 	p.record(l, "input", in)
 
 	if original == nil {
@@ -117,7 +118,9 @@ func (p *Pipeline) loadOriginal(s *stages.Session, original string, overrides st
 	if lang := p.Deps.Lang.ID(); lang != meta.Language {
 		return i18n.NewError("pipeline.language_mismatch", i18n.Data{"Requested": lang, "Original": meta.Language})
 	}
-	if overrides.Severity != "" {
+	if overrides.Severity == "" || overrides.Severity == meta.Severity {
+		s.OriginalYAML = original
+	} else {
 		if !rule.ValidSeverity(overrides.Severity) {
 			return i18n.NewError("stages.invalid_severity", i18n.Data{"Severity": overrides.Severity})
 		}

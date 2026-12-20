@@ -19,6 +19,7 @@ type Example struct {
 // SuggestInput 是一次用例生成的输入。
 type SuggestInput struct {
 	Spec     string
+	Purpose  string
 	Expect   Expect
 	Existing []Example
 	// Hint 是用户对这一批的额外要求，可为空。
@@ -51,7 +52,8 @@ func Suggest(ctx context.Context, d *Deps, in SuggestInput) ([]Suggestion, []str
 	l := i18n.From(ctx)
 	prompt, err := prompts.Render("suggest.tmpl", map[string]any{
 		"Locale": l.Tag(),
-		"Lang":   d.Lang.ID(), "Spec": in.Spec, "Invalid": in.Expect == ExpectInvalid,
+		"Lang":   d.Lang.ID(), "Invalid": in.Expect == ExpectInvalid,
+		"Spec": in.Spec, "Purpose": strings.TrimSpace(in.Purpose),
 		"Existing": existing, "Hint": strings.TrimSpace(in.Hint), "Count": in.Count,
 	})
 	if err != nil {

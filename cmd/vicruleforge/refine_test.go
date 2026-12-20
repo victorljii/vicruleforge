@@ -26,12 +26,51 @@ func TestRefineLocaleDiagnostics(t *testing.T) {
 		{"new x --yes --locale en", "--yes requires --spec"},
 		{"refine example --yes --locale en", "Specify what to change"},
 		{"refine example --yes --locale zh-CN", "指定改进内容"},
+		{"refine example --purpose= --locale en", "--yes"},
+		{"refine example --purpose=why --locale zh-CN", "--yes"},
 		{"refine example --yes --spec x --locale en", "Failed to read rule bundle"},
 		{"refine example --yes --spec x --locale zh-CN", "读取规则包"},
 	} {
 		var out, stderr bytes.Buffer
 		if code := run(strings.Fields(tt.args), &out, &stderr); code != exitError || out.Len() != 0 || !strings.Contains(stderr.String(), tt.want) {
 			t.Errorf("%s：退出码 %d，缺少 %q：%s %s", tt.args, code, tt.want, &out, &stderr)
+		}
+	}
+}
+
+func TestRefinePurpose(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv(home.EnvHome, data)
+	t.Setenv(astgrep.EnvBin, astgreptest.Runner(t).Bin)
+	dir := makeExample(t, bundlesDir(data))
+	before, err := bundle.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before.RuleYAML = "# 保留手写注释\n" + before.RuleYAML
+	if err := before.Save(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	const first = "\n## Additional specification\n\n- 附加一\n  续行\n"
+	const both = first + "- 附加二\n"
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--purpose", "目的"}, "## Purpose\n\n目的\n\n" + exampleSpec},
+		{[]string{"--spec", "附加一\n续行"}, "## Purpose\n\n目的\n\n" + exampleSpec + first},
+		{[]string{"--purpose", "新目的", "--spec", "附加二"}, "## Purpose\n\n新目的\n\n" + exampleSpec + both},
+		{[]string{"--purpose="}, exampleSpec + both},
+	} {
+		var out, stderr bytes.Buffer
+		args := append([]string{"refine", "example", "--yes", "--max-repair", "0"}, tc.args...)
+		if code := run(args, &out, &stderr); code != exitOK {
+			t.Fatalf("%v: %d %s", args, code, &stderr)
+		}
+		if b, err := bundle.Load(dir); err != nil || b.Spec != tc.want {
+			t.Fatalf("%v: got %q, want %q, err %v", args, b.Spec, tc.want, err)
+		} else if b.RuleYAML != before.RuleYAML || b.TestsYAML != before.TestsYAML {
+			t.Fatalf("%v 只修改规范时不应重写规则或用例：%+v", args, b)
 		}
 	}
 }
@@ -64,7 +103,7 @@ func TestRefineByIDAndPath(t *testing.T) {
 	before := load(dir)
 	externalBefore := load(external)
 	var out, errb bytes.Buffer
-	args := []string{"refine", "example", "--bad", bad, "--spec", "还要禁止 y", "--yes", "--locale=en"}
+	args := []string{"refine", "example", "--bad", bad, "--spec", "还要禁止 y", "--purpose", "避免副作用", "--yes", "--locale=en"}
 	if code := run(append(args, "--max-repair", "0"), &out, &errb); code != exitRepairExhausted || load(dir) != before {
 		t.Fatalf("本地验证不通过不应覆盖原包：%d %s", code, &errb)
 	}
@@ -75,13 +114,14 @@ func TestRefineByIDAndPath(t *testing.T) {
 	tests, err := got.Tests()
 	if err != nil || len(tests.Invalid) != 2 || tests.Invalid[0] != "x()" || !strings.Contains(got.TestsYAML, "# 原用例") ||
 		!strings.Contains(tests.Invalid[1], "y()") || !strings.Contains(got.RuleYAML, "y()") ||
-		!strings.HasPrefix(got.Spec, "原始规范") || !strings.Contains(got.Spec, "还要禁止 y") {
+		got.Spec != "## Purpose\n\n避免副作用\n\n"+exampleSpec+"\n## Additional specification\n\n- 还要禁止 y\n" {
 		t.Fatalf("原始规范和新旧用例应全部保留：%+v %v", got, err)
 	}
 	logs, err := filepath.Glob(filepath.Join(data, "runs", "example", "*-refine*", "*-llm-repair.json"))
 	if err != nil || len(logs) != 1 {
 		t.Fatalf("迭代日志：%v %v", logs, err)
 	}
+	checkPurposeLog(t, logs[0], "避免副作用", "原始规范\n\n## Additional specification\n\n- 还要禁止 y")
 	if code := run([]string{"refine", external, "--severity", "error", "--yes", "--max-repair", "0"}, &out, &errb); code != 0 {
 		t.Fatalf("外部包迭代失败：%d %s", code, &errb)
 	}
@@ -160,7 +200,7 @@ constraints:
     regex: 'Dao$'
 `
 	dir := filepath.Join(data, "bundles", id)
-	src := bundle.Bundle{RuleYAML: original, TestsYAML: cases, Spec: "禁止在 for 循环中使用 Dao"}
+	src := bundle.Bundle{RuleYAML: original, TestsYAML: cases, Spec: "## Specification\n\n禁止在 for 循环中使用 Dao\n"}
 	if err := src.Save(dir, false); err != nil {
 		t.Fatal(err)
 	}

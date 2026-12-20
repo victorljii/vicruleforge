@@ -46,7 +46,8 @@ func Synthesize(ctx context.Context, d *Deps, s *Session) error {
 	l := i18n.From(ctx)
 	prompt, err := prompts.Render("synthesize.tmpl", map[string]any{
 		"Locale": l.Tag(),
-		"Lang":   d.Lang.ID(), "Spec": s.Spec, "Triage": s.Triage,
+		"Lang":   d.Lang.ID(), "Triage": s.Triage,
+		"Spec": s.Spec, "Purpose": strings.TrimSpace(s.Purpose),
 		"Hints": d.Lang.PromptHints(), "Cases": views,
 	})
 	if err != nil {

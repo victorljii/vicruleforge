@@ -22,6 +22,9 @@ func newRefineCmd(l i18n.Locale) *cobra.Command {
 		Short: l.T("cmd.refine.short"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := o.prepareSpec(cmd); err != nil {
+				return err
+			}
 			return runRefine(cmd, args[0], o)
 		},
 	}
@@ -30,6 +33,7 @@ func newRefineCmd(l i18n.Locale) *cobra.Command {
 	flags.StringArrayVar(&o.bad, "bad", nil, l.T("cmd.refine.bad"))
 	flags.StringArrayVar(&o.good, "good", nil, l.T("cmd.refine.good"))
 	flags.StringVar(&o.spec, "spec", "", l.T("cmd.refine.spec"))
+	flags.StringVar(&o.purpose, "purpose", "", l.T("cmd.refine.purpose"))
 	flags.StringVar(&o.severity, "severity", "", l.T("cmd.refine.severity"))
 	flags.StringVarP(&o.output, "output", "o", "", l.T("cmd.output"))
 	flags.IntVar(&o.maxRepair, "max-repair", 3, l.T("cmd.refine.max_repair"))
@@ -41,7 +45,7 @@ func validateRefineOptions(o newOptions) error {
 	if o.maxRepair < 0 || o.severity != "" && !rule.ValidSeverity(o.severity) {
 		return i18n.NewError("cmd.refine.invalid_options")
 	}
-	changed := len(o.bad)+len(o.good) > 0 || strings.TrimSpace(o.spec) != "" || o.severity != ""
+	changed := len(o.bad)+len(o.good) > 0 || strings.TrimSpace(o.spec) != "" || o.purposeSet || o.severity != ""
 	if !o.yes && (changed || !stdinIsTerminal()) {
 		return i18n.NewError("cmd.refine.confirm")
 	}
@@ -131,7 +135,7 @@ func runRefine(cmd *cobra.Command, target string, o newOptions) error {
 	if err != nil {
 		return err
 	}
-	b := bundle.Bundle{Spec: d.Spec, RuleYAML: res.RuleYAML, TestsYAML: res.TestsYAML}
+	b := bundle.Bundle{Spec: d.Document().Markdown(), RuleYAML: res.RuleYAML, TestsYAML: res.TestsYAML}
 	if err := d.Revision.CheckSource(); err != nil {
 		return err
 	}
@@ -154,6 +158,9 @@ func applyRefineOptions(d *draft.Draft, cwd string, o newOptions) error {
 	d.Cases = append(d.Cases, seedCases(cwd, draft.ExpectInvalid, bad)...)
 	d.Cases = append(d.Cases, seedCases(cwd, draft.ExpectValid, good)...)
 	d.AppendSpec(o.spec)
+	if o.purposeSet {
+		d.Purpose = o.purpose
+	}
 	if o.severity != "" {
 		d.Severity = o.severity
 	}

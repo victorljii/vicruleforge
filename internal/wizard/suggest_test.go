@@ -11,6 +11,7 @@ import (
 
 func TestAISuggestionsInCaseStep(t *testing.T) {
 	e := newEnv(t,
+		step{title: "设计目的", reply: "统一日志入口"},
 		step{title: "第 1 条违规用例", reply: "?ai"},
 		step{title: "怎么处理这条用例", reply: "keep"},
 		step{title: "怎么处理这条用例", reply: "edit"},
@@ -55,6 +56,9 @@ func TestAISuggestionsInCaseStep(t *testing.T) {
 		t.Fatalf("应当请求两批，实际 %d", len(e.suggest.reqs))
 	}
 	first, second := e.suggest.reqs[0], e.suggest.reqs[1]
+	if first.Purpose != "统一日志入口" || second.Purpose != first.Purpose || second.Spec != first.Spec {
+		t.Fatalf("两批建议应使用相同的独立设计目的和规范：%+v", e.suggest.reqs)
+	}
 	if first.Spec != "禁止 fmt.Println" || first.Expect != draft.ExpectInvalid || len(first.Existing) != 0 || first.Hint != "" {
 		t.Fatalf("first = %+v", first)
 	}
@@ -68,6 +72,7 @@ func TestAISuggestionsInCaseStep(t *testing.T) {
 
 func TestAISuggestFailureReturnsToInput(t *testing.T) {
 	e := newEnv(t,
+		step{title: "设计目的", reply: ""},
 		step{title: "第 1 条违规用例", reply: "?ai"},
 		step{title: "第 1 条违规用例", reply: "fmt.Println(1)"},
 		step{title: "第 2 条违规用例", reply: ""},
@@ -92,12 +97,17 @@ func TestAISuggestFromReviewMenu(t *testing.T) {
 		step{title: "下一步做什么", reply: "quit"},
 	)
 	e.suggest.batches = [][]wizard.Suggestion{{{Title: "Printf", Code: "fmt.Printf(\"%d\", 1)\n"}}}
-	saveDraft(t, e.store, readyDraft("ai3"))
+	d := readyDraft("ai3")
+	d.Purpose = "统一日志入口"
+	d.AppendSpec("测试除外")
+	d.AppendSpec("包含循环\n也包含嵌套")
+	saveDraft(t, e.store, d)
 	if err := e.run(t, "ai3", wizard.Seed{}); !errors.Is(err, wizard.ErrAborted) {
 		t.Fatalf("err = %v", err)
 	}
 	req := e.suggest.reqs[0]
-	if req.Expect != draft.ExpectValid || len(req.Existing) != 1 {
+	if req.Expect != draft.ExpectValid || len(req.Existing) != 1 || req.Purpose != d.Purpose ||
+		req.Spec != "禁止 fmt.Println\n\n## Additional specification\n\n- 测试除外\n- 包含循环\n  也包含嵌套" {
 		t.Fatalf("req = %+v", req)
 	}
 	got, _ := e.store.Load("ai3")
@@ -108,6 +118,7 @@ func TestAISuggestFromReviewMenu(t *testing.T) {
 
 func TestAICommandRejectedWithoutSuggester(t *testing.T) {
 	e := newEnv(t,
+		step{title: "设计目的", reply: ""},
 		step{title: "第 1 条违规用例", reply: "?ai"},
 		step{title: "第 1 条违规用例", err: errors.New("stop")},
 	)

@@ -1,8 +1,6 @@
 Write an ast-grep rule for {{.Lang}} code that enforces this convention.
 
-<convention>
-{{.Spec}}
-</convention>
+{{template "convention.tmpl" .}}
 
 Triage verdict: {{.Triage.Verdict}}. {{.Triage.Reason}}
 {{range .Triage.Limitations}}- Known limitation: {{.}}

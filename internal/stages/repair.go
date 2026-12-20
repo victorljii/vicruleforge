@@ -66,7 +66,8 @@ func Repair(ctx context.Context, d *Deps, s *Session) error {
 	}
 	prompt, err := prompts.Render("repair.tmpl", map[string]any{
 		"Locale": i18n.From(ctx).Tag(),
-		"Lang":   d.Lang.ID(), "Spec": s.Spec, "Hints": d.Lang.PromptHints(),
+		"Lang":   d.Lang.ID(), "Hints": d.Lang.PromptHints(),
+		"Spec": s.Spec, "Purpose": strings.TrimSpace(s.Purpose),
 		"RuleBody": strings.TrimRight(a.RuleBody, "\n"), "Problems": a.Problems, "Failing": failing,
 		"History": repairHistory(s.Attempts[:len(s.Attempts)-1]), "RepairHint": s.RepairHint,
 		"Rationale": s.Rationale,

@@ -53,6 +53,24 @@ func TestRefinePassesWithoutModel(t *testing.T) {
 	assertGlobCount(t, log.Dir(), "*-triage.json", 0)
 }
 
+func TestRefinePurposePreservesRuleSource(t *testing.T) {
+	const source = "# 保留原有注释\n" + originalRule
+	in := pipeline.Input{
+		Spec: "禁止在循环中 defer", Purpose: "避免资源累积", Bad: []string{oldBad},
+		Overrides: stages.Overrides{Severity: "warning"},
+	}
+	p := newPipeline(t, llm.NewScripted(), &bytes.Buffer{})
+	res, err := p.Refine(t.Context(), in, source)
+	if err != nil || res.RuleYAML != source {
+		t.Fatalf("只改目的不应重写规则：%+v，%v", res, err)
+	}
+	in.Overrides.Severity = "error"
+	res, err = p.Refine(t.Context(), in, source)
+	if err != nil || !strings.Contains(res.RuleYAML, "severity: error") {
+		t.Fatalf("显式修改严重级别时必须更新规则：%+v，%v", res, err)
+	}
+}
+
 func TestRefineKeepsCompleteSourcesVerbatim(t *testing.T) {
 	p := newPipeline(t, llm.NewScripted(), &bytes.Buffer{})
 	p.Deps.LLM = nil

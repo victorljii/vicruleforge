@@ -64,15 +64,18 @@ type Revision struct {
 
 // Draft 是一条规则的创建进度，可以中断后继续。
 type Draft struct {
-	ID             string    `json:"id"`
-	Language       string    `json:"language,omitempty"`
-	Spec           string    `json:"spec"`
-	Severity       string    `json:"severity,omitempty"`
-	Cases          []Case    `json:"cases"`
-	CasesConfirmed bool      `json:"cases_confirmed"`
-	Result         *Result   `json:"result,omitempty"`
-	Revision       *Revision `json:"revision,omitempty"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID               string    `json:"id"`
+	Language         string    `json:"language,omitempty"`
+	Spec             string    `json:"spec"`
+	Purpose          string    `json:"purpose"`
+	PurposeConfirmed bool      `json:"purpose_confirmed"`
+	Additional       []string  `json:"additional,omitempty"`
+	Severity         string    `json:"severity,omitempty"`
+	Cases            []Case    `json:"cases"`
+	CasesConfirmed   bool      `json:"cases_confirmed"`
+	Result           *Result   `json:"result,omitempty"`
+	Revision         *Revision `json:"revision,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // Codes 返回期望为 expect 的用例代码。

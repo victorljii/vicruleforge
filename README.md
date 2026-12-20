@@ -38,8 +38,10 @@ base_url: https://api.openai.com/v1/xxx  # 使用 OpenAI 时可省略
 生成 no-defer-in-loop 规则：
 
 ```sh
-vicruleforge new no-defer-in-loop -o . --lang go
+vicruleforge new no-defer-in-loop -o . --lang go --purpose "避免资源累积到函数返回才释放"
 ```
+
+规范必填，决定检查什么。设计目的（`--purpose`）可选，只向模型解释为什么要检查。省略该参数时，向导会在规范之后询问设计目的，留空回车即可跳过。
 
 1. 规范
    ```text
@@ -61,7 +63,9 @@ vicruleforge new no-defer-in-loop -o . --lang go
    ```
 4. 「生成规则」，校验通过后选择「保存规则包」。
 
-`-o .` 会在当前目录额外保存一份 `no-defer-in-loop/`。其中 `rule.yml` 用于扫描，`test.yml` 保存正反例，`spec.md` 保留原始约定。现在可以直接使用该规则做扫描：
+`-o .` 会在当前目录额外保存一份 `no-defer-in-loop/`。其中 `rule.yml` 用于扫描，`test.yml` 保存正反例，`spec.md` 记录设计目的、原始规范和后续补充。旧版纯文本 `spec.md` 不再支持。[查看文件格式](./docs/usage.md#specmd-格式)
+
+现在可以直接使用该规则做扫描：
 
 ```sh
 ast-grep scan -r ./no-defer-in-loop/rule.yml /path/to/project
@@ -74,6 +78,8 @@ vicruleforge refine no-defer-in-loop
 ```
 
 把误报加入**合规用例**，把漏报加入**违规用例**，也可以让工具重新生成规则逻辑。
+
+在向导中可以修改设计目的或逐条补充规范。非交互运行时，用 `vicruleforge refine no-defer-in-loop --purpose "让每轮循环及时释放资源" --yes` 替换目的，用 `--purpose=` 清空。`--spec` 只追加一条补充规范，不改写原文。
 
 ## 贡献者指南
 

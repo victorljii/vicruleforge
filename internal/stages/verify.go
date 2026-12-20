@@ -30,6 +30,10 @@ func Verify(ctx context.Context, d *Deps, s *Session) (*Attempt, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 只改设计目的或补充规范时，直接扫描并保留原文（包括注释和格式）。
+	if len(s.Attempts) == 0 && s.OriginalYAML != "" {
+		yml = s.OriginalYAML
+	}
 	a.RuleYAML = yml
 
 	dir := filepath.Join(s.WorkDir, fmt.Sprintf("attempt-%d", len(s.Attempts)+1))

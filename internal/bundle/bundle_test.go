@@ -27,7 +27,7 @@ valid:
 invalid:
   - "package p\nfunc f() { defer g() }"
 `,
-		Spec: "  # 不要使用 defer\r\n\r\n保留空白  ",
+		Spec: "## Specification\r\n\r\n  # 不要使用 defer\r\n\r\n保留空白  ",
 	}
 }
 
@@ -67,7 +67,7 @@ func TestRoundTrip(t *testing.T) {
 		!slices.Equal(tests.Invalid, []string{"package p\nfunc f() { defer g() }"}) {
 		t.Fatalf("用例：%+v，错误：%v", tests, err)
 	}
-	b.Spec = "修改后的规范\n"
+	b.Spec = "## Specification\n\n修改后的规范\n"
 	if err := b.Save(dir, true); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +85,20 @@ func TestInvalidBundle(t *testing.T) {
 	for _, tc := range []struct{ name, file, text string }{
 		{"缺文件", "test.yml", ""},
 		{"规范为空", "spec.md", " \r\n"},
+		{"旧格式", "spec.md", "旧规范"},
+		{"缺少规范", "spec.md", "## Purpose\n\nwhy"},
+		{"空规范正文", "spec.md", "## Specification\n \n## Additional specification\n- extra"},
+		{"空目的", "spec.md", "## Purpose\n\n## Specification\nx"},
+		{"顺序错误", "spec.md", "## Specification\nx\n## Purpose\nwhy"},
+		{"重复规范", "spec.md", "## Specification\nx\n## Specification\ny"},
+		{"未知标题", "spec.md", "## Specification\nx\n## Notes\ny"},
+		{"多余前缀", "spec.md", "\n## Specification\nx"},
+		{"标题不精确", "spec.md", "## Specification \nx"},
+		{"缺少列表", "spec.md", "## Specification\nx\n## Additional specification\ntext"},
+		{"空条目", "spec.md", "## Specification\nx\n## Additional specification\n-  \n- y"},
+		{"未缩进", "spec.md", "## Specification\nx\n## Additional specification\n- y\nz"},
+		{"条目嵌入标题", "spec.md", "## Specification\nx\n## Additional specification\n- y\n  ## Notes"},
+		{"重复补充", "spec.md", "## Specification\nx\n## Additional specification\n- y\n## Additional specification\n- z"},
 		{"元信息无效", "rule.yml", strings.Replace(b.RuleYAML, "warning", "fatal", 1)},
 		{"缺规则主体", "rule.yml", strings.Split(b.RuleYAML, "rule:")[0]},
 		{"规则损坏", "rule.yml", "rule: ["},
@@ -134,7 +148,7 @@ func TestConflictPreservesFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := b
-	next.Spec = "新规范"
+	next.Spec = "## Specification\n\n新规范"
 	if !errors.Is(next.Save(dir, false), os.ErrExist) || example("other").Save(dir, true) == nil {
 		t.Fatal("新建重名或覆盖不同 ID 时必须失败")
 	}
@@ -237,7 +251,7 @@ func TestList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(t, filepath.Join(root, "incomplete", "spec.md"), "")
+	write(t, filepath.Join(root, "incomplete", "spec.md"), "旧的纯文本规范")
 	write(t, filepath.Join(root, "other"), "非目录")
 	if err := example("outside").Save(filepath.Join(root, "alias"), false); err != nil {
 		t.Fatal(err)

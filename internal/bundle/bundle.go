@@ -72,8 +72,8 @@ func (b Bundle) validate() (string, error) {
 	if tests.ID != meta.ID {
 		return "", i18n.NewError("bundle.test_id_mismatch", i18n.Data{"TestID": tests.ID, "RuleID": meta.ID})
 	}
-	if strings.TrimSpace(b.Spec) == "" {
-		return "", i18n.NewError("bundle.empty_spec")
+	if _, err := ParseSpec(b.Spec); err != nil {
+		return "", err
 	}
 	return meta.ID, nil
 }

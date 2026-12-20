@@ -22,7 +22,14 @@ func ForRefine(dir string, b bundle.Bundle) (*Draft, error) {
 	if tests.ID != m.ID {
 		return nil, i18n.NewError("draft.test_id_mismatch", i18n.Data{"RuleID": m.ID, "TestID": tests.ID})
 	}
-	d := &Draft{ID: m.ID, Language: m.Language, Spec: b.Spec, Severity: m.Severity, CasesConfirmed: true}
+	doc, err := bundle.ParseSpec(b.Spec)
+	if err != nil {
+		return nil, err
+	}
+	d := &Draft{
+		ID: m.ID, Language: m.Language, Severity: m.Severity, CasesConfirmed: true,
+		Spec: doc.Spec, Purpose: doc.Purpose, PurposeConfirmed: true, Additional: doc.Additional,
+	}
 	for _, code := range tests.Invalid {
 		d.Cases = append(d.Cases, Case{Expect: ExpectInvalid, Code: code, Source: "test.yml"})
 	}
@@ -54,9 +61,15 @@ func (r Revision) CheckSource() error {
 	return nil
 }
 
-// AppendSpec 将非空的补充规范追加到原始规范之后。标题是规范文件内容，不跟随界面语言。
+// Document 将草稿中的三个字段交给规则包统一渲染。
+func (d *Draft) Document() bundle.SpecDocument {
+	return bundle.SpecDocument{Purpose: d.Purpose, Spec: d.Spec, Additional: d.Additional}
+}
+
+// AppendSpec 每次追加一项，不改写原始规范。
 func (d *Draft) AppendSpec(text string) {
 	if text = strings.TrimSpace(text); text != "" {
-		d.Spec = strings.TrimRight(d.Spec, "\r\n") + "\n\n## 补充规范\n\n" + text + "\n"
+		d.Additional = append(d.Additional, text)
+		d.Result = nil
 	}
 }

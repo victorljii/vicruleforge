@@ -1,4 +1,4 @@
-// Package wizard 引导用户一步步完成一条规则：规范、违规用例、合规用例、生成、保存。
+// Package wizard 引导用户一步步完成一条规则：规范、设计目的、违规用例、合规用例、生成、保存。
 // 它只通过 ask.Prompter 和用户交互，每完成一步就把草稿落盘。
 package wizard
 
@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/victorljii/vicruleforge/internal/ask"
+	"github.com/victorljii/vicruleforge/internal/bundle"
 	"github.com/victorljii/vicruleforge/internal/draft"
 	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/lang"
@@ -25,15 +26,17 @@ var ErrAborted = i18n.NewError("wizard.aborted")
 // Seed 是命令行上已经给出的信息，只用于新建的草稿。
 type Seed struct {
 	// Language 为空时，继续已有草稿沿用原语言，新建使用默认语言。
-	Language string
-	Spec     string
-	Severity string
-	Bad      []draft.Case
-	Good     []draft.Case
+	Language   string
+	Spec       string
+	Purpose    string
+	PurposeSet bool // 即使显式传入空字符串也视为已确认。
+	Severity   string
+	Bad        []draft.Case
+	Good       []draft.Case
 }
 
 func (s Seed) empty() bool {
-	return s.Spec == "" && len(s.Bad) == 0 && len(s.Good) == 0
+	return s.Spec == "" && !s.PurposeSet && len(s.Bad) == 0 && len(s.Good) == 0
 }
 
 // Generator 跑一次流水线，返回通过测试的规则和测试文件。
@@ -127,15 +130,7 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 	}
 	w.line("wizard.draft.existing", i18n.Data{"ID": id, "Time": d.UpdatedAt.Format("2006-01-02 15:04")})
 	w.printSummary(d)
-	choices := []ask.Choice{
-		w.choice("continue", "wizard.draft.continue"),
-		w.choice("rename", "wizard.draft.rename"),
-		w.choice("overwrite", "wizard.draft.overwrite"),
-	}
-	if seed.Language != "" && seed.Language != d.Language {
-		w.line("wizard.draft.conflict", i18n.Data{"Language": d.Language, "Requested": seed.Language})
-		choices[0] = w.choice("cancel", "wizard.draft.cancel")
-	}
+	choices := w.draftChoices(d.Language, seed.Language)
 	for {
 		key, err := w.Ask.Choose(w.Locale.T("wizard.draft.choose"), choices)
 		if err != nil {
@@ -152,7 +147,10 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 		case "rename":
 			return w.createWithNewName(seed)
 		case "overwrite":
-			fresh := seed.draft(id)
+			fresh, err := seed.draft(id)
+			if err != nil {
+				return nil, err
+			}
 			confirmed, err := w.confirmOverwrite(fresh)
 			if err != nil {
 				return nil, err
@@ -161,6 +159,19 @@ func (w *Wizard) open(id string, seed Seed) (*draft.Draft, error) {
 				return w.overwrite(fresh)
 			}
 		}
+	}
+}
+
+func (w *Wizard) draftChoices(language, requested string) []ask.Choice {
+	first := w.choice("continue", "wizard.draft.continue")
+	if requested != "" && requested != language {
+		w.line("wizard.draft.conflict", i18n.Data{"Language": language, "Requested": requested})
+		first = w.choice("cancel", "wizard.draft.cancel")
+	}
+	return []ask.Choice{
+		first,
+		w.choice("rename", "wizard.draft.rename"),
+		w.choice("overwrite", "wizard.draft.overwrite"),
 	}
 }
 
@@ -218,17 +229,29 @@ func (w *Wizard) createWithNewName(seed Seed) (*draft.Draft, error) {
 	return w.create(strings.TrimSpace(newID), seed)
 }
 
-func (s Seed) draft(id string) *draft.Draft {
+func (s Seed) draft(id string) (*draft.Draft, error) {
+	if err := bundle.ValidateSpecText(s.Spec); err != nil {
+		return nil, err
+	}
+	if err := bundle.ValidateSpecText(s.Purpose); err != nil {
+		return nil, err
+	}
 	if s.Language == "" {
 		s.Language = lang.DefaultID
 	}
-	d := &draft.Draft{ID: id, Language: s.Language, Spec: strings.TrimSpace(s.Spec), Severity: s.Severity}
+	d := &draft.Draft{
+		ID: id, Language: s.Language, Spec: strings.TrimSpace(s.Spec), Severity: s.Severity,
+		Purpose: strings.TrimSpace(s.Purpose), PurposeConfirmed: s.PurposeSet,
+	}
 	d.Cases = append(append(d.Cases, s.Bad...), s.Good...)
-	return d
+	return d, nil
 }
 
 func (w *Wizard) create(id string, seed Seed) (*draft.Draft, error) {
-	d := seed.draft(id)
+	d, err := seed.draft(id)
+	if err != nil {
+		return nil, err
+	}
 	if err := w.Store.Save(d); err != nil {
 		return nil, err
 	}
@@ -237,8 +260,18 @@ func (w *Wizard) create(id string, seed Seed) (*draft.Draft, error) {
 
 // fill 补齐草稿里缺的步骤，然后进入复核和生成的循环。
 func (w *Wizard) fill(ctx context.Context, d *draft.Draft) error {
+	for _, text := range append([]string{d.Spec, d.Purpose}, d.Additional...) {
+		if err := bundle.ValidateSpecText(text); err != nil {
+			return err
+		}
+	}
 	if strings.TrimSpace(d.Spec) == "" {
 		if err := w.askSpec(d); err != nil {
+			return err
+		}
+	}
+	if !d.PurposeConfirmed {
+		if err := w.askPurpose(d); err != nil {
 			return err
 		}
 	}
@@ -292,7 +325,7 @@ func (w *Wizard) askSpec(d *draft.Draft) error {
 			if strings.TrimSpace(v) == "" {
 				return i18n.NewError("wizard.spec.empty")
 			}
-			return nil
+			return bundle.ValidateSpecText(v)
 		},
 	})
 	if err != nil {
@@ -302,7 +335,27 @@ func (w *Wizard) askSpec(d *draft.Draft) error {
 	return w.changed(d)
 }
 
-// changed 在规范或用例变化后清掉缓存的结果并落盘。
+func (w *Wizard) askPurpose(d *draft.Draft) error {
+	v, err := w.Ask.Text(ask.Text{
+		Title:     w.Locale.T("wizard.purpose.title"),
+		Hint:      w.Locale.T("wizard.purpose.hint"),
+		Default:   d.Purpose,
+		Multiline: true,
+		Validate:  bundle.ValidateSpecText,
+	})
+	if err != nil {
+		return err
+	}
+	previous := strings.TrimSpace(d.Purpose)
+	d.Purpose = strings.TrimSpace(v)
+	d.PurposeConfirmed = true
+	if d.Purpose == previous {
+		return w.Store.Save(d)
+	}
+	return w.changed(d)
+}
+
+// changed 在规范、设计目的或用例变化后清掉缓存的结果并落盘。
 func (w *Wizard) changed(d *draft.Draft) error {
 	d.Result = nil
 	return w.Store.Save(d)
@@ -314,6 +367,7 @@ func (w *Wizard) review(ctx context.Context, d *draft.Draft) (state, error) {
 	choices := []ask.Choice{
 		w.choice("generate", "wizard.review.generate"),
 		w.choice("spec", "wizard.review.spec"),
+		w.choice("purpose", "wizard.review.purpose"),
 		w.choice("bad", "wizard.review.bad"),
 		w.choice("good", "wizard.review.good"),
 	}
@@ -324,6 +378,7 @@ func (w *Wizard) review(ctx context.Context, d *draft.Draft) (state, error) {
 			w.choice("bad", "wizard.review.missed"),
 			w.choice("good", "wizard.review.false_positive"),
 			w.choice("spec", "wizard.review.append"),
+			w.choice("purpose", "wizard.review.purpose"),
 			w.choice("generate", "wizard.review.improve"),
 		}
 	}
@@ -353,6 +408,8 @@ func (w *Wizard) review(ctx context.Context, d *draft.Draft) (state, error) {
 			return stateReview, w.appendSpec(d)
 		}
 		return stateReview, w.askSpec(d)
+	case "purpose":
+		return stateReview, w.askPurpose(d)
 	case "bad":
 		return stateReview, w.addCases(ctx, d, draft.ExpectInvalid)
 	case "good":
@@ -455,18 +512,21 @@ func (w *Wizard) resultMenu(d *draft.Draft) (state, error) {
 }
 
 func (w *Wizard) printSummary(d *draft.Draft) {
-	spec := w.Locale.T("wizard.summary.missing")
-	if s := strings.TrimSpace(d.Spec); s != "" {
-		spec = firstLine(s, 60)
+	summary := func(text string) string {
+		if strings.TrimSpace(text) == "" {
+			return w.Locale.T("wizard.summary.missing")
+		}
+		return firstLine(text, 60)
 	}
 	w.line("wizard.summary", i18n.Data{
-		"ID": d.ID, "Language": d.Language, "Spec": spec,
+		"ID": d.ID, "Language": d.Language, "Spec": summary(d.Spec), "Purpose": summary(d.Purpose),
 		"Invalid": d.Count(draft.ExpectInvalid), "Valid": d.Count(draft.ExpectValid),
 	})
 }
 
 func (w *Wizard) showResult(d *draft.Draft) {
-	w.printf("\n# rule.yml\n%s\n# test.yml\n%s\n# spec.md\n%s\n", d.Result.RuleYAML, d.Result.TestsYAML, d.Spec)
+	w.printf("\n# rule.yml\n%s\n# test.yml\n%s\n# spec.md\n%s",
+		d.Result.RuleYAML, d.Result.TestsYAML, d.Document().Markdown())
 }
 
 func (w *Wizard) printf(format string, args ...any) {
