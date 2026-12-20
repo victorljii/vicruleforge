@@ -13,6 +13,8 @@ import (
 	"github.com/victorljii/vicruleforge/internal/i18n"
 )
 
+const defaultMaxResponseBytes int64 = 10 << 20
+
 type OpenAI struct {
 	BaseURL string
 	APIKey  string
@@ -22,6 +24,8 @@ type OpenAI struct {
 	MaxRetries int
 	// Backoff 返回第 n 次重试前的等待时间，n 从 0 开始。
 	Backoff func(n int) time.Duration
+	// MaxResponseBytes 是单次 HTTP 响应体允许读取的最大字节数，非正值时使用默认上限。
+	MaxResponseBytes int64
 }
 
 func NewOpenAI(baseURL, apiKey, model string) *OpenAI {
@@ -44,8 +48,8 @@ func (e *HTTPError) Error() string { return e.Localize(i18n.Locale{}) }
 
 func (e *HTTPError) Localize(l i18n.Locale) string {
 	body := e.Body
-	if len(body) > 500 {
-		body = body[:500] + "…"
+	if runes := []rune(body); len(runes) > 500 {
+		body = string(runes[:500]) + "…"
 	}
 	return l.T("llm.http_error", i18n.Data{"Status": e.Status, "Body": body})
 }
@@ -148,9 +152,16 @@ func (c *OpenAI) post(ctx context.Context, payload []byte) (Response, error) {
 		return Response{}, i18n.Wrap(err, "llm.request_failed")
 	}
 	defer hresp.Body.Close()
-	data, err := io.ReadAll(hresp.Body)
+	limit := c.MaxResponseBytes
+	if limit <= 0 {
+		limit = defaultMaxResponseBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(hresp.Body, limit+1))
 	if err != nil {
 		return Response{}, i18n.Wrap(err, "llm.read_response")
+	}
+	if int64(len(data)) > limit {
+		return Response{}, i18n.NewError("llm.response_too_large", i18n.Data{"Limit": limit})
 	}
 	if hresp.StatusCode/100 != 2 {
 		body := string(data)

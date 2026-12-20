@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,5 +133,18 @@ func TestLegacyConfigFallback(t *testing.T) {
 		if got := modelFiles(".", l)[1]; got != path {
 			t.Fatalf("全局配置路径 %s，期望 %s", got, path)
 		}
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestShowInfoPropagatesStdoutError(t *testing.T) {
+	tempDrafts(t)
+	var stderr bytes.Buffer
+	boom := errors.New("broken pipe")
+	if code := run([]string{"info", "--locale=en"}, failingWriter{err: boom}, &stderr); code != exitError || !strings.Contains(stderr.String(), boom.Error()) {
+		t.Fatalf("code = %d, stderr = %q", code, &stderr)
 	}
 }

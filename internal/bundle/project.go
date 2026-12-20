@@ -64,6 +64,13 @@ func (b Bundle) ExportProject(primary, ruleDir, testDir string, overwrite bool) 
 		return paths, os.ErrExist
 	}
 
+	defer func() {
+		for _, f := range files {
+			if f.staged != "" {
+				_ = os.Remove(f.staged)
+			}
+		}
+	}()
 	// 两个目录可以位于不同卷上，各自在目标旁暂存，全部写完后才发布。
 	for i, content := range []string{b.RuleYAML, b.TestsYAML} {
 		dir := filepath.Dir(files[i].path)
@@ -75,7 +82,6 @@ func (b Bundle) ExportProject(primary, ruleDir, testDir string, overwrite bool) 
 			return paths, err
 		}
 		files[i].staged = tmp.Name()
-		defer os.Remove(tmp.Name())
 		_, writeErr := tmp.WriteString(content)
 		if err := errors.Join(writeErr, tmp.Close()); err != nil {
 			return paths, err

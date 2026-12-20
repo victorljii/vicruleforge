@@ -89,7 +89,11 @@ func modelWithReplies(t *testing.T, replies map[string]string) *httptest.Server 
 				} `json:"json_schema"`
 			} `json:"response_format"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("解析请求失败：%v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
 		content, ok := replies[body.ResponseFormat.JSONSchema.Name]
 		if !ok {
 			t.Errorf("意外的阶段 %q", body.ResponseFormat.JSONSchema.Name)
@@ -344,5 +348,22 @@ func TestUnknownCommandExitsWithOne(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "错误") {
 		t.Fatalf("stderr = %q", errb.String())
+	}
+}
+
+func TestSeedCasesUsesIsLocalForDotDotFilename(t *testing.T) {
+	root := t.TempDir()
+	cwd := filepath.Join(root, "work")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(cwd, "..notes.go")
+	outside := filepath.Join(root, "outside.go")
+	cases := seedCases(cwd, draft.ExpectInvalid, []sourceFile{
+		{path: local, code: "a"},
+		{path: outside, code: "b"},
+	})
+	if len(cases) != 2 || cases[0].Source != "..notes.go" || cases[1].Source != filepath.ToSlash(outside) {
+		t.Fatalf("cases = %+v", cases)
 	}
 }

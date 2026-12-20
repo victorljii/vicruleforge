@@ -144,18 +144,27 @@ func showInfo(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	fmt.Fprintln(out, l.T("cmd.info.install", i18n.Data{
+	if _, err := fmt.Fprintln(out, l.T("cmd.info.install", i18n.Data{
 		"Version": version, "Install": layout.InstallDir, "Data": layout.Dir, "Config": modelFiles("", layout)[1],
-	}))
+	})); err != nil {
+		return err
+	}
 	if notice := layout.LocalizedNotice(l); notice != "" {
-		fmt.Fprintln(out, notice)
+		if _, err := fmt.Fprintln(out, notice); err != nil {
+			return err
+		}
 	}
 	if layout.LegacyDir != "" {
-		fmt.Fprintln(out, l.T("cmd.info.legacy", i18n.Data{"Dir": layout.LegacyDir, "Env": home.EnvHome}))
+		legacy := l.T("cmd.info.legacy", i18n.Data{"Dir": layout.LegacyDir, "Env": home.EnvHome})
+		if _, err := fmt.Fprintln(out, legacy); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintln(out, l.T("cmd.info.paths", i18n.Data{
+	if _, err := fmt.Fprintln(out, l.T("cmd.info.paths", i18n.Data{
 		"Bundles": bundlesDir(layout.Dir), "Drafts": store.Dir, "Runs": filepath.Join(layout.Dir, "runs"),
-	}))
+	})); err != nil {
+		return err
+	}
 	_, err = fmt.Fprintf(out, "%s\n%s\n", l.T("cmd.info.bundles", i18n.Data{"Count": len(ids)}),
 		l.T("cmd.info.drafts", i18n.Data{"Count": len(drafts)}))
 	return err

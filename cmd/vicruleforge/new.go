@@ -419,7 +419,7 @@ func seedCases(cwd, expect string, files []sourceFile) []draft.Case {
 	for _, f := range files {
 		source := f.path
 		if abs, err := filepath.Abs(f.path); err == nil {
-			if rel, err := filepath.Rel(cwd, abs); err == nil && !strings.HasPrefix(rel, "..") {
+			if rel, err := filepath.Rel(cwd, abs); err == nil && filepath.IsLocal(rel) {
 				source = rel
 			}
 		}

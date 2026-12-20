@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/victorljii/vicruleforge/internal/i18n"
 	"github.com/victorljii/vicruleforge/internal/llm"
@@ -53,7 +54,11 @@ func TestCompleteSendsSchemaAndParsesContent(t *testing.T) {
 		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer key" {
 			t.Errorf("path = %s, auth = %s", r.URL.Path, r.Header.Get("Authorization"))
 		}
-		_ = json.NewDecoder(r.Body).Decode(&got)
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
 		reply(w, "```json\n{\"ok\":true}\n```")
 	}))
 	defer srv.Close()
@@ -131,7 +136,11 @@ func TestCompleteFallsBackToJSONObject(t *testing.T) {
 	var lastSystem string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var got sentRequest
-		_ = json.NewDecoder(r.Body).Decode(&got)
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
 		formats = append(formats, got.ResponseFormat.Type)
 		lastSystem = got.Messages[0].Content
 		if got.ResponseFormat.Type == "json_schema" {
@@ -194,5 +203,34 @@ func TestObserve(t *testing.T) {
 	}
 	if strings.Join(seen, ",") != "triage:{}" {
 		t.Fatalf("seen = %v", seen)
+	}
+}
+
+func TestHTTPErrorLocalizeTruncatesByRune(t *testing.T) {
+	he := &llm.HTTPError{Status: http.StatusBadGateway, Body: strings.Repeat("中", 505)}
+	got := he.Error()
+	if !utf8.ValidString(got) {
+		t.Fatalf("截断后不是有效 UTF-8：%q", got)
+	}
+	wantBody := strings.Repeat("中", 500) + "…"
+	if !strings.HasSuffix(got, wantBody) {
+		t.Fatalf("got = %q, want suffix %q", got, wantBody)
+	}
+}
+
+func TestCompleteRejectsOversizedResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", 65)))
+	}))
+	defer srv.Close()
+	c := newClient(srv.URL)
+	c.MaxResponseBytes = 64
+	_, err := c.Complete(context.Background(), req)
+	if err == nil || !strings.Contains(err.Error(), "64 bytes") {
+		t.Fatalf("err = %v", err)
+	}
+	zh, _ := i18n.Match("zh-CN")
+	if got := zh.Error(err); !strings.Contains(got, "64 字节上限") {
+		t.Fatalf("zh-CN = %q", got)
 	}
 }
