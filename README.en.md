@@ -33,7 +33,7 @@ model: "your-model-name"
 base_url: https://api.openai.com/v1  # Optional when using OpenAI
 ```
 
-You can also use [environment variables](./docs/usage.en.md#configuration).
+You can also use [environment variables](./docs/usage.en.md#configuration). Don't commit files containing API keys.
 
 Create the `no-defer-in-loop` rule:
 
@@ -77,9 +77,21 @@ ast-grep scan -r ./no-defer-in-loop/rule.yml /path/to/project
 vicruleforge refine no-defer-in-loop
 ```
 
-Add false positives as **valid cases** and missed violations as **invalid cases**. VicRuleForge can then revise the rule. To update the copy used in the scan above, run `vicruleforge refine ./no-defer-in-loop` instead.
+Add false positives as **valid cases** and missed violations as **invalid cases**. `refine` only updates the primary bundle managed by VicRuleForge, by rule name. You can export a copy to your project when saving. Existing copies don't sync automatically.
 
 In the wizard, you can edit the purpose or add requirements one at a time. In non-interactive mode, use `vicruleforge refine no-defer-in-loop --purpose "Release resources on each iteration" --yes` to replace the purpose or `--purpose=` to clear it. `--spec` appends one requirement without changing the original specification.
+
+You can also export from the saved primary bundle at any time without regenerating it. Choose one of these layouts:
+
+```sh
+# Complete bundle: rule, tests, and specification
+vicruleforge export no-defer-in-loop -o .
+
+# ast-grep project: rules/no-defer-in-loop.yml and rule-tests/no-defer-in-loop-test.yml
+vicruleforge export no-defer-in-loop --rule-dir rules --test-dir rule-tests
+```
+
+Existing files aren't overwritten by default. Scripts must pass `--overwrite` to replace them. Project export replaces files by path without checking their IDs. [Learn about exporting bundles](./docs/usage.en.md#export-a-rule-bundle).
 
 ## Contributing
 

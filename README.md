@@ -30,10 +30,10 @@ go build -o ./bin/ ./cmd/vicruleforge
 ```yaml
 api_key: "API 密钥"
 model: "模型名"
-base_url: https://api.openai.com/v1/xxx  # 使用 OpenAI 时可省略
+base_url: https://api.openai.com/v1  # 使用 OpenAI 时可省略
 ```
 
-也可通过[环境变量](./docs/usage.md#配置) 配置。
+也可通过[环境变量](./docs/usage.md#配置)配置。请勿提交含密钥的配置文件。
 
 生成 no-defer-in-loop 规则：
 
@@ -77,9 +77,21 @@ ast-grep scan -r ./no-defer-in-loop/rule.yml /path/to/project
 vicruleforge refine no-defer-in-loop
 ```
 
-把误报加入**合规用例**，把漏报加入**违规用例**，也可以让工具重新生成规则逻辑。
+把误报加入**合规用例**，把漏报加入**违规用例**。`refine` 只按规则名迭代工具维护的主包。保存时可以选择导出到项目目录，已有副本不会自动同步。
 
 在向导中可以修改设计目的或逐条补充规范。非交互运行时，用 `vicruleforge refine no-defer-in-loop --purpose "让每轮循环及时释放资源" --yes` 替换目的，用 `--purpose=` 清空。`--spec` 只追加一条补充规范，不改写原文。
+
+也可以随时从主包导出，无需重新生成。按需选择一种方式：
+
+```sh
+# 完整规则包：包含规则、测试和规范
+vicruleforge export no-defer-in-loop -o .
+
+# ast-grep 项目：分别写入 rules/no-defer-in-loop.yml 和 rule-tests/no-defer-in-loop-test.yml
+vicruleforge export no-defer-in-loop --rule-dir rules --test-dir rule-tests
+```
+
+已有目标默认不覆盖。脚本中需显式加 `--overwrite`，项目模式按路径替换文件，不检查已有文件的 ID。[查看导出说明](./docs/usage.md#导出规则包)
 
 ## 贡献者指南
 
