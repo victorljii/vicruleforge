@@ -1,0 +1,53 @@
+id: go-no-unchecked-cli-output
+valid:
+    - |
+      package demo
+
+      func printUsage() error { fmt.Fprintln(out, "usage"); return nil }
+    - |
+      package demo
+
+      func run() error { fmt.Fprintln(stderr, "working"); return nil }
+    - |
+      package demo
+
+      func show() error { _, err := fmt.Fprint(out, msg); return err }
+    - |
+      package demo
+
+      func write() error { if _, err := fmt.Fprintf(stdout, "%s", msg); err != nil { return err }; return nil }
+    - |
+      package demo
+
+      func show() error { fmt.Fprintln(buf, msg); return nil }
+    - |
+      package demo
+
+      func main(){ fmt.Fprintln(out, msg) }
+    - |
+      package demo
+
+      func run() error { func(){ fmt.Fprintln(out, msg) }(); return nil }
+    - "package demo\r\n\r\nfunc checked(out io.Writer) error { var err error; _, err = fmt.Fprintf(out, \"x\"); return err }\r\n"
+    - "package demo\r\n\r\nfunc progress(out string) error { fmt.Fprintln(stderr, out); return nil }\r\n"
+    - "package demo\r\n\r\nfunc checked2() error { var err error; _, err = fmt.Fprintln(stdout, \"hello\"); if err != nil {return err}; return nil }\r\n"
+    - "package demo\r\n\r\nfunc write() error { var err error; _, err = fmt.Fprint(cmd.OutOrStdout(), value); return err }\r\n"
+invalid:
+    - |
+      package demo
+
+      func showInfo() error { out:=cmd.OutOrStdout(); fmt.Fprintln(out, notice); return nil }
+    - |
+      package demo
+
+      func list(stdout io.Writer) error { if ok { fmt.Fprintf(stdout, "%s", msg) }; return nil }
+    - |
+      package demo
+
+      func (c Client) print() error { fmt.Fprint(cmd.OutOrStdout(), text); return nil }
+    - |
+      package demo
+
+      func send() error { _, _ = fmt.Fprintln(os.Stdout, "done"); return nil }
+    - "package demo\r\n\r\nfunc named() (err error) { fmt.Fprintln(out, \"named\"); return }\r\n"
+    - "package demo\r\n\r\nfunc grouped() (error) { fmt.Fprint(stdout, text); return nil }\r\n"

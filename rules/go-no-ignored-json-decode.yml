@@ -1,0 +1,13 @@
+id: go-no-ignored-json-decode
+language: go
+severity: error
+message: 禁止忽略对请求 Body 的 JSON 解码错误，请检查返回值、赋给变量或直接返回。
+rule:
+  all:
+    - pattern: json.NewDecoder($RECV.Body).Decode($TARGET)
+    - any:
+        - inside:
+            kind: expression_statement
+        - inside:
+            pattern: _ = json.NewDecoder($RECV.Body).Decode($TARGET)
+            stopBy: end

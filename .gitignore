@@ -6,10 +6,7 @@
 /dist/
 /vicruleforge
 /vicruleforge.exe
-/rules/
 /testdata/
-/rule-tests/
-sgconfig.yml
 /config.yaml
 /bundles/
 /drafts/

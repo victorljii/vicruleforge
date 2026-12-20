@@ -1,0 +1,10 @@
+id: no-defer-in-loop
+language: go
+severity: warning
+message: 循环体内不得直接 defer；请将清理逻辑提取为函数或在每轮调用匿名函数。
+rule:
+  kind: defer_statement
+  inside:
+    kind: for_statement
+    stopBy:
+      kind: func_literal

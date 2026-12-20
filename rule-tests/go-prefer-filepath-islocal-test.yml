@@ -1,0 +1,27 @@
+id: go-prefer-filepath-islocal
+valid:
+  - |
+    package demo
+
+    func check() { if rel, err := filepath.Rel(src,dst); err == nil && filepath.IsLocal(rel) { save() } }
+  - |
+    package demo
+
+    func check() { p, err := filepath.Rel(root, path); if err == nil && strings.HasPrefix(p, "../") { return } }
+  - |
+    package demo
+
+    func check() { p, err := filepath.Rel(a,b); if strings.HasPrefix(label, "..") { return } }
+  - |
+    package demo
+
+    func check() { return strings.HasPrefix(text, "..") }
+invalid:
+  - |
+    package demo
+
+    func check() { if rel, err := filepath.Rel(cwd, abs); err == nil && !strings.HasPrefix(rel, "..") { source = rel } }
+  - |
+    package demo
+
+    func check() { p, err := filepath.Rel(base, name); if err != nil { return }; if strings.HasPrefix(p, "..") { return } }

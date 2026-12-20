@@ -1,0 +1,113 @@
+id: go-no-ignored-json-decode
+valid:
+  - |
+    package demo
+
+    func check() { if err := json.NewDecoder(req.Body).Decode(&data); err != nil { return err } }
+  - |
+    package demo
+
+    func check() { return json.NewDecoder(r.Body).Decode(&result) }
+  - |
+    package demo
+
+    func check() { err := json.NewDecoder(r.Body).Decode(&body) }
+  - |
+    package demo
+
+    func check() { _ = json.NewDecoder(reader).Decode(&dst) }
+  - |
+    package demo
+
+    func check() { if json.NewDecoder(r.Body).Decode(&req) != nil { return } }
+  - |
+    package demo
+
+    // valid: must NOT be reported; assigned to a non-blank variable.
+    type request struct {
+    	Body int
+    }
+
+    type payload struct{}
+
+    func decodeAssigned(req request) error {
+    	var err error
+    	err = json.NewDecoder(req.Body).Decode(&payload{})
+    	return err
+    }
+  - |
+    package demo
+
+    // valid: must NOT be reported; input is not a .Body selector.
+    type payload struct{}
+
+    func decodeFromNonBody(input int) {
+    	json.NewDecoder(input).Decode(&payload{})
+    }
+  - |
+    package demo
+
+    // valid: must NOT be reported; error is checked in if.
+    type request struct {
+    	Body int
+    }
+
+    type serverContext struct {
+    	Request *request
+    }
+
+    type payload struct{}
+
+    func decodeChecked(c serverContext) error {
+    	if err := json.NewDecoder(c.Request.Body).Decode(&payload{}); err != nil {
+    		return err
+    	}
+    	return nil
+    }
+invalid:
+  - |
+    package demo
+
+    func check() { _ = json.NewDecoder(r.Body).Decode(&got) }
+  - |
+    package demo
+
+    func check() { json.NewDecoder(request.Body).Decode(dst) }
+  - |
+    package demo
+
+    // invalid: must be reported; standalone call in a nested block.
+    type request struct {
+    	Body int
+    }
+
+    type serverContext struct {
+    	Request *request
+    }
+
+    type payload struct {
+    	N int
+    }
+
+    func decodeInNestedBlock(c serverContext) {
+    	if c.Request != nil {
+    		for i := 0; i < 2; i++ {
+    			json.NewDecoder(c.Request.Body).Decode(&payload{})
+    		}
+    	}
+    }
+  - |
+    package demo_test
+
+    // invalid: must be reported; ignored error in test code.
+    type fakeRequest struct {
+    	Body int
+    }
+
+    type result struct {
+    	OK bool
+    }
+
+    func TestDecodeBodyIgnored(r fakeRequest) {
+    	_ = json.NewDecoder(r.Body).Decode(&result{})
+    }

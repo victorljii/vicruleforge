@@ -1,0 +1,87 @@
+id: go-prefer-filepath-islocal
+language: go
+severity: warning
+message: 不要用 strings.HasPrefix(rel, "..") 判断相对路径越界，请改用 filepath.IsLocal。
+rule:
+  all:
+    - pattern:
+        context: |
+          func _() {
+            strings.HasPrefix($REL, "..")
+          }
+        selector: call_expression
+    - inside:
+        any:
+          - kind: function_declaration
+          - kind: method_declaration
+          - kind: func_literal
+        stopBy: end
+    - inside:
+        stopBy:
+          kind: func_literal
+        any:
+          - any:
+              - kind: if_statement
+              - kind: for_statement
+              - kind: expression_switch_statement
+              - kind: type_switch_statement
+            has:
+              any:
+                - pattern:
+                    context: |
+                      func _() {
+                        $REL, $ERR := filepath.Rel($$$ARGS)
+                      }
+                    selector: short_var_declaration
+                - pattern:
+                    context: |
+                      func _() {
+                        $REL, $ERR = filepath.Rel($$$ARGS)
+                      }
+                    selector: assignment_statement
+                - pattern:
+                    context: |
+                      func _() {
+                        var $REL, $ERR = filepath.Rel($$$ARGS)
+                      }
+                    selector: var_declaration
+          - any:
+              - kind: expression_statement
+              - kind: assignment_statement
+              - kind: short_var_declaration
+              - kind: var_declaration
+              - kind: return_statement
+              - kind: if_statement
+              - kind: for_statement
+              - kind: expression_switch_statement
+              - kind: type_switch_statement
+              - kind: select_statement
+              - kind: defer_statement
+              - kind: go_statement
+              - kind: send_statement
+              - kind: labeled_statement
+              - kind: block
+            follows:
+              stopBy: end
+              any:
+                - pattern:
+                    context: |
+                      func _() {
+                        $REL, $ERR := filepath.Rel($$$ARGS)
+                      }
+                    selector: short_var_declaration
+                - pattern:
+                    context: |
+                      func _() {
+                        $REL, $ERR = filepath.Rel($$$ARGS)
+                      }
+                    selector: assignment_statement
+                - pattern:
+                    context: |
+                      func _() {
+                        var $REL, $ERR = filepath.Rel($$$ARGS)
+                      }
+                    selector: var_declaration
+constraints:
+  REL:
+    kind: identifier

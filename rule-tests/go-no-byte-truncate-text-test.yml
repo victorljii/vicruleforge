@@ -1,0 +1,78 @@
+id: go-no-byte-truncate-text
+valid:
+    - |
+      package demo
+
+      func check() { return string([]rune(s)[:limit]) + "…" }
+    - |
+      package demo
+
+      func check() { return string(chars[:60]) + "..." }
+    - |
+      package demo
+
+      func check() { return b[:n] }
+    - |
+      package demo
+
+      func check() { return prefix + "…" }
+    - |
+      package demo
+
+      func check() { v := data[:20] + "!" }
+    - |
+      package demo
+
+      func check(s string, start int, end int) string {
+          return s[start:end] + "..."
+      }
+    - |
+      package demo
+
+      func check(s string, limit int) string {
+          runes := []rune(s)
+          return string(runes[:limit]) + "…"
+      }
+invalid:
+    - |
+      package demo
+
+      func check() { body = body[:500] + "…" }
+    - |
+      package demo
+
+      func check() { return item.Name[:limit] + "..." }
+    - |
+      package demo
+
+      func check() { short := text[:n] + "…" }
+    - |
+      package demo
+
+      func sink(string) {}
+
+      func check(s string, n int) {
+          sink(s[:n] + "…")
+      }
+    - |
+      package demo
+
+      type Page struct {
+          Meta struct {
+              Title string
+          }
+      }
+
+      func check(p Page, limit int) string {
+          return p.Meta.Title[:limit] + "..."
+      }
+    - |
+      package demo
+
+      const reserve = 2
+
+      func check(s string, n int) string {
+          return s[:n - reserve] + "…"
+      }
+    - "package demo\r\n\r\nfunc check() { s = s[:n] + `…` }\r\n"
+    - "package demo\r\n\r\nfunc check() { a = a[0:n] + \"…\" }\r\n"

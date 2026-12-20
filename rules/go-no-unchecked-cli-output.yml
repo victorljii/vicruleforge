@@ -1,0 +1,120 @@
+id: go-no-unchecked-cli-output
+language: go
+severity: warning
+message: 在返回单个 error 的函数中，写入标准输出的 fmt.Fprint/Fprintf/Fprintln 必须处理错误，不能作为独立语句或丢弃两个返回值。
+rule:
+  all:
+    - inside:
+        stopBy:
+          kind: func_literal
+        all:
+          - any:
+              - kind: function_declaration
+              - kind: method_declaration
+          - has:
+              field: result
+              regex: '^\s*(?:error|\(\s*(?:[A-Za-z_][A-Za-z0-9_]*\s+)?error\s*,?\s*\))\s*$'
+          - not:
+              has:
+                field: name
+                regex: '^printUsage$'
+    - any:
+        - pattern:
+            context: |
+              func _() {
+                fmt.$FN(out)
+              }
+            selector: expression_statement
+        - pattern:
+            context: |
+              func _() {
+                fmt.$FN(out, $$$ARGS)
+              }
+            selector: expression_statement
+        - pattern:
+            context: |
+              func _() {
+                fmt.$FN(stdout)
+              }
+            selector: expression_statement
+        - pattern:
+            context: |
+              func _() {
+                fmt.$FN(stdout, $$$ARGS)
+              }
+            selector: expression_statement
+        - pattern:
+            context: |
+              func _() {
+                fmt.$FN(os.Stdout)
+              }
+            selector: expression_statement
+        - pattern:
+            context: |
+              func _() {
+                fmt.$FN(os.Stdout, $$$ARGS)
+              }
+            selector: expression_statement
+        - pattern:
+            context: |
+              func _() {
+                fmt.$FN($RECEIVER.OutOrStdout())
+              }
+            selector: expression_statement
+        - pattern:
+            context: |
+              func _() {
+                fmt.$FN($RECEIVER.OutOrStdout(), $$$ARGS)
+              }
+            selector: expression_statement
+        - pattern:
+            context: |
+              func _() {
+                _, _ = fmt.$FN(out)
+              }
+            selector: assignment_statement
+        - pattern:
+            context: |
+              func _() {
+                _, _ = fmt.$FN(out, $$$ARGS)
+              }
+            selector: assignment_statement
+        - pattern:
+            context: |
+              func _() {
+                _, _ = fmt.$FN(stdout)
+              }
+            selector: assignment_statement
+        - pattern:
+            context: |
+              func _() {
+                _, _ = fmt.$FN(stdout, $$$ARGS)
+              }
+            selector: assignment_statement
+        - pattern:
+            context: |
+              func _() {
+                _, _ = fmt.$FN(os.Stdout)
+              }
+            selector: assignment_statement
+        - pattern:
+            context: |
+              func _() {
+                _, _ = fmt.$FN(os.Stdout, $$$ARGS)
+              }
+            selector: assignment_statement
+        - pattern:
+            context: |
+              func _() {
+                _, _ = fmt.$FN($RECEIVER.OutOrStdout())
+              }
+            selector: assignment_statement
+        - pattern:
+            context: |
+              func _() {
+                _, _ = fmt.$FN($RECEIVER.OutOrStdout(), $$$ARGS)
+              }
+            selector: assignment_statement
+constraints:
+  FN:
+    regex: '^(Fprint|Fprintf|Fprintln)$'

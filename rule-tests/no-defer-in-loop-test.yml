@@ -1,0 +1,31 @@
+id: no-defer-in-loop
+valid:
+  - |
+    package demo
+
+    func check() { defer closeAll(); for ok { work() } }
+  - |
+    package demo
+
+    func check() { for _, x := range items { func(){ defer release(x); work() }() } }
+  - |
+    package demo
+
+    func check() { for { done := func(){ if ok { defer finish() } }; done() } }
+invalid:
+  - |
+    package demo
+
+    func check() { for { defer release() } }
+  - |
+    package demo
+
+    func check() { for _, p := range paths { if ok { defer remove(p) } } }
+  - |
+    package demo
+
+    func check() { for i:=0;i<n;i++ { defer func(){ cleanup(i) }() } }
+  - |
+    package demo
+
+    func check() { for { func(){ for ok { defer closeOne() } }() } }

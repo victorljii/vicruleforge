@@ -1,0 +1,11 @@
+id: go-no-byte-truncate-text
+language: go
+severity: warning
+message: 不要直接对字符串做前缀切片后拼接省略号，请改用按 rune 截断的方式。
+rule:
+  any:
+    - pattern: $A[:$END] + $LIT
+    - pattern: $A[0:$END] + $LIT
+constraints:
+  LIT:
+    regex: '^("…"|"[.]{3}"|`…`|`[.]{3}`)$'

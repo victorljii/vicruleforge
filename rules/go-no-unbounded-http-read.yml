@@ -1,0 +1,18 @@
+id: go-no-unbounded-http-read
+language: go
+severity: error
+message: 不要将 HTTP 响应的 Body 直接作为 io.ReadAll/ioutil.ReadAll 的唯一参数，请使用带上限的读取或流式解码。
+rule:
+  any:
+    - pattern:
+        context: func _() { io.ReadAll($R.Body) }
+        selector: call_expression
+    - pattern:
+        context: func _() { ioutil.ReadAll($R.Body) }
+        selector: call_expression
+    - pattern:
+        context: func _() { io.ReadAll(($R.Body)) }
+        selector: call_expression
+    - pattern:
+        context: func _() { ioutil.ReadAll(($R.Body)) }
+        selector: call_expression

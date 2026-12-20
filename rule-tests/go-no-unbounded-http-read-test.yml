@@ -1,0 +1,128 @@
+id: go-no-unbounded-http-read
+valid:
+  - |
+    package demo
+
+    func check() { data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1)) }
+  - |
+    package demo
+
+    func check() { return io.ReadAll(reader) }
+  - |
+    package demo
+
+    func check() { defer resp.Body.Close() }
+  - |
+    package demo
+
+    func check() { err := json.NewDecoder(r.Body).Decode(&out) }
+  - |
+    package demo
+
+    import (
+    	"bytes"
+    	"io"
+    	"io/ioutil"
+    )
+
+    type Response struct {
+    	Body io.Reader
+    }
+
+    func check(resp *Response, max int64) {
+    	var buf bytes.Buffer
+
+    	_, _ = ioutil.ReadAll(io.LimitReader(resp.Body, max+1))
+    	_, _ = io.ReadAll(io.TeeReader(resp.Body, &buf))
+    }
+  - |
+    package demo
+
+    import "io"
+
+    type Response struct {
+    	Body io.Reader
+    }
+
+    func ReadAll(r io.Reader) ([]byte, error) {
+    	return nil, nil
+    }
+
+    func check(resp *Response) {
+    	r := resp.Body
+    	_, _ = io.ReadAll(r)
+    	_, _ = ReadAll(resp.Body)
+    }
+  - |
+    package demo
+
+    import (
+    	"bufio"
+    	"io"
+    )
+
+    type Response struct {
+    	Body io.Reader
+    }
+
+    func check(resp *Response) error {
+    	_, _ = bufio.NewReader(resp.Body).ReadString('\n')
+    	_, _ = io.Copy(io.Discard, resp.Body)
+    	return nil
+    }
+invalid:
+  - |
+    package demo
+
+    func check() { data, err := io.ReadAll(hresp.Body) }
+  - |
+    package demo
+
+    func check() { return ioutil.ReadAll(reply.Body) }
+  - |
+    package demo
+
+    import (
+    	"io"
+    	"io/ioutil"
+    )
+
+    type Response struct {
+    	Body io.Reader
+    }
+
+    func check(resp *Response, reply *Response) {
+    	_, _ = io.ReadAll(resp.Body)
+    	_, _ = ioutil.ReadAll(reply.Body)
+    }
+  - |
+    package demo
+
+    import "io"
+
+    type Response struct {
+    	Body io.Reader
+    }
+
+    type Envelope struct {
+    	Resp *Response
+    }
+
+    func check(env Envelope) {
+    	_, _ = io.ReadAll(env.Resp.Body)
+    	_, _ = io.ReadAll((env.Resp.Body))
+    }
+  - |
+    package demo
+
+    import "io"
+
+    type Response struct {
+    	Body io.Reader
+    }
+
+    func consume(b []byte, err error) {}
+
+    func check(resp *Response) {
+    	consume(io.ReadAll(resp.Body))
+    }
