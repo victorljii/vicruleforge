@@ -296,6 +296,24 @@ The file must start with `## Purpose` or `## Specification`. Only the following 
 
 No line in the purpose, specification, or additions may start with `## `. Legacy plain-text `spec.md` files aren't supported. There's no fallback parser or automatic migration. `list` won't show these bundles as usable primary bundles.
 
+For the `no-defer-in-loop` rule from the quick start, here's the complete `bundles/no-defer-in-loop/spec.md` after adding two requirements in separate `refine --spec` runs:
+
+```markdown
+## Purpose
+
+Avoid holding resources until the function returns
+
+## Specification
+
+Disallow defer directly inside for loops, but allow it inside anonymous functions in the loop
+
+## Additional specification
+
+- Also check loops that iterate over collections using `range`.
+- Check `if` branches inside the loop body too.
+  For example, report `if err == nil { defer f.Close() }` as a violation.
+```
+
 ## Manage drafts
 
 The wizard saves a draft after each completed step. After Ctrl+C, rerun `vicruleforge new <rule-name>` to resume, start under a different name, or overwrite the draft. Resuming preserves the target language. Older drafts without a language default to Go.

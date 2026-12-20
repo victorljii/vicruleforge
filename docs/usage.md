@@ -296,6 +296,24 @@ vicruleforge export no-defer-in-loop --rule-dir rules --test-dir rule-tests
 
 设计目的、规范和补充内容中都不能有以 `## ` 开头的行。旧版纯文本 `spec.md` 不受支持，不会回退读取或自动迁移。`list` 不会把这类包列为可用主包。
 
+以快速开始中的 `no-defer-in-loop` 为例，用 `refine --spec` 先后补充两条要求后，`bundles/no-defer-in-loop/spec.md` 的完整内容如下：
+
+```markdown
+## Purpose
+
+避免资源累积到函数返回才释放
+
+## Specification
+
+禁止在 for 循环体内直接 defer，允许在循环中的匿名函数内 defer
+
+## Additional specification
+
+- 也检查使用 `range` 遍历集合的循环。
+- 循环体内的 `if` 分支也在检查范围内。
+  例如，`if err == nil { defer f.Close() }` 应报违规。
+```
+
 ## 管理草稿
 
 向导每完成一步都会保存草稿。中途按 Ctrl+C 退出后，运行 `vicruleforge new <规则名>` 可以继续原稿，沿用原来的语言（旧版草稿按 Go 处理），也可以换名新建或覆盖原稿。
